@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { computeOccupiedBandwidthKHz, evaluateLinkBudget } from '../engine/channel';
 import {
   AudioConditionerConfig,
   AudioSourceBuffer,
@@ -9,9 +10,15 @@ import {
   synthesizeSourceBuffer,
 } from '../engine/dspPipeline';
 import { GUIDED_EXPERIMENTS } from '../engine/experiments';
-import { computeOccupiedBandwidthKHz, evaluateLinkBudget } from '../engine/channel';
+import {
+  ComparisonFairMode,
+  createDefaultFourierHarmonics,
+  HarmonicTerm,
+  NoiseProcessType,
+} from '../engine/foundations';
 import { groundHeightAt } from '../engine/terrain';
 import {
+  AnalogModulationScheme,
   ChannelEnvironmentConfig,
   DistrictId,
   LinkBudgetResult,
@@ -20,6 +27,12 @@ import {
   Vec3,
   WaveformBundle,
 } from '../engine/types';
+import {
+  generateGrayscaleTestPattern,
+  simulateVsbTvTransmission,
+  VsbTestPatternId,
+  VsbVideoResult,
+} from '../engine/vsbVideo';
 
 export type SimMode =
   | 'explore'
@@ -38,15 +51,26 @@ export type ToolbarTool =
   | 'measure'
   | 'inspect';
 
-export type TopSection = 'world' | 'experiments' | 'lab' | 'guide' | 'settings';
+export type TopSection =
+  | 'world'
+  | 'chapters'
+  | 'experiments'
+  | 'compare'
+  | 'lab'
+  | 'settings';
+
 export type GraphicsQuality = 'low' | 'medium' | 'high';
+
 export type ActiveRoomId =
   | 'outside'
   | 'studio_reception'
   | 'studio_booth'
   | 'control_room'
   | 'tx_room'
-  | 'living_room';
+  | 'living_room'
+  | 'eng_lab'
+  | 'amateur_station'
+  | 'tv_studio';
 
 export type PlaybackTrackType = 'original' | 'conditioned' | 'recovered';
 export type InstrumentZoomType = 'none' | 'oscilloscope' | 'spectrum' | 'comparison';
@@ -60,10 +84,22 @@ export interface SignalVizConfig {
   showLosRay: boolean;
 }
 
-export interface SamplingLabConfig {
-  signalFreqHz: number;
-  sampleRateHz: number;
-  quantizationBits: number;
+export interface FourierLabConfig {
+  fundamentalHz: number;
+  harmonics: HarmonicTerm[];
+}
+
+export interface NoiseLabConfig {
+  processType: NoiseProcessType;
+  stdDev: number;
+  coloredCutoffRatio: number;
+  seed: number;
+}
+
+export interface CompareSystemsConfig {
+  schemeA: AnalogModulationScheme;
+  schemeB: AnalogModulationScheme;
+  fairMode: ComparisonFairMode;
 }
 
 export interface RxXrayBlockSpec {
@@ -94,7 +130,7 @@ export const RX_XRAY_BLOCKS: RxXrayBlockSpec[] = [
     id: 'rf_frontend',
     order: 2,
     name: 'RF Front-End (LNA)',
-    purpose: 'Amplifies microvolt antenna signals while adding minimal receiver thermal noise (Noise Figure NF).',
+    purpose: 'Amplifies microvolt antenna signals while adding minimal thermal noise (Noise Figure NF).',
     inputLabel: 'Weak Induced RF Signal',
     outputLabel: 'Low-Noise Amplified RF',
     equation: 'N_rx = k·T·B·F  (NF = 10 log10 F)',
@@ -104,13 +140,13 @@ export const RX_XRAY_BLOCKS: RxXrayBlockSpec[] = [
   {
     id: 'tuner',
     order: 3,
-    name: 'Station Tuner',
-    purpose: 'Shifts the selected carrier frequency fc_rx down toward zero intermediate frequency.',
+    name: 'Station Tuner & Fine Tune',
+    purpose: 'Shifts the selected carrier frequency fc_rx (and fine ±Hz offset) down toward baseband.',
     inputLabel: 'Broadband RF Spectrum',
     outputLabel: 'Frequency-Shifted Signal',
-    equation: 'Δf = f_tx − f_rx + Δf_LO',
+    equation: 'Δf = (fc_tx − fc_rx) + Δf_fine',
     color: '#8b5cf6',
-    dspNote: 'Complex frequency shift exp(-j 2π Δf t) rotates off-channel stations outside passband.',
+    dspNote: 'Complex frequency shift exp(-j 2π Δf t) shifts off-channel stations or pitches SSB voice.',
   },
   {
     id: 'channel_filter',
@@ -121,7 +157,7 @@ export const RX_XRAY_BLOCKS: RxXrayBlockSpec[] = [
     outputLabel: 'Channel-Isolated Signal',
     equation: 'H(f) = 1 / (1 + j(f / fc))²  (Biquad Selectivity)',
     color: '#06b6d4',
-    dspNote: 'Too narrow cuts message fidelity; too wide admits adjacent channel interference and noise.',
+    dspNote: 'Too narrow clips message sidebands; too wide admits interference and thermal noise.',
   },
   {
     id: 'mixer_lo',
@@ -132,7 +168,7 @@ export const RX_XRAY_BLOCKS: RxXrayBlockSpec[] = [
     outputLabel: 'I/Q Intermediate Signal',
     equation: 'v_IF(t) = r_f(t) · exp(-j(ω_LO t + θ_LO))',
     color: '#a855f7',
-    dspNote: 'Adjustable LO phase & frequency offset directly demonstrate coherent mismatch attenuation.',
+    dspNote: 'Adjustable LO phase & frequency offset directly demonstrate coherent quadrature loss.',
   },
   {
     id: 'if_stage',
@@ -148,22 +184,22 @@ export const RX_XRAY_BLOCKS: RxXrayBlockSpec[] = [
   {
     id: 'demodulator',
     order: 7,
-    name: 'Demodulator',
-    purpose: 'Extracts the baseband message from amplitude (AM/DSB/SSB) or instantaneous phase/frequency (FM/PM).',
+    name: 'Analog Demodulator',
+    purpose: 'Extracts message via Envelope, Coherent Product (DSB/SSB/VSB), FM Discriminator, or PM PLL.',
     inputLabel: 'Filtered Complex Baseband',
     outputLabel: 'Raw Demodulated Message m̂_raw(t)',
-    equation: 'AM Env: |r|−DC | FM: (1/2πkf)·arg(r[n]r*[n−1])',
+    equation: 'AM: |r|−DC | FM: dθ/dt | Coherent: Re{r}',
     color: '#f59e0b',
-    dspNote: 'Envelope detector distorts on AM μ > 1; coherent & quadrature discriminators recover cleanly.',
+    dspNote: 'Envelope detector distorts AM μ > 1; coherent & discriminator/PLL stages track phase/freq.',
   },
   {
     id: 'audio_filter',
     order: 8,
-    name: 'Audio Reconstruction Filter',
-    purpose: 'Low-pass filters out residual carrier harmonics and supersonic hiss above the voice band.',
+    name: 'Audio Filter & De-Emphasis',
+    purpose: 'Removes residual carrier ripple above voice band and applies optional FM de-emphasis.',
     inputLabel: 'Raw Demodulated Signal',
     outputLabel: 'Smoothed Baseband Audio',
-    equation: 'fc_audio ≤ 7.5 kHz Butterworth LPF',
+    equation: 'H_de(f) = 1 / (1 + j f/fp),  τ = 75 μs',
     color: '#10b981',
     dspNote: 'Produces the reconstructed baseband buffer sent to the audio output stage.',
   },
@@ -181,13 +217,13 @@ export const RX_XRAY_BLOCKS: RxXrayBlockSpec[] = [
   {
     id: 'speaker',
     order: 10,
-    name: 'Loudspeaker Output',
-    purpose: 'Converts the reconstructed electrical audio buffer into audible acoustic waves in Signal Valley.',
-    inputLabel: 'Reconstructed Audio Buffer',
-    outputLabel: 'Audible Acoustic Speech / Tone',
+    name: 'Loudspeaker / TV Output',
+    purpose: 'Converts reconstructed electrical audio or video scanlines into audible sound or TV pictures.',
+    inputLabel: 'Reconstructed Audio / Video Buffer',
+    outputLabel: 'Audible Speech / VSB TV Picture',
     equation: 'SNR_out = ||m_ref||² / ||m̂_aligned − m_ref||²',
     color: '#0d9488',
-    dspNote: 'Plays exact calculated reconstructedAudio via Web Audio BufferSource (never original audio).',
+    dspNote: 'Plays exact calculated reconstructedAudio via Web Audio (never original audio).',
   },
 ];
 
@@ -208,7 +244,7 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
     index: 0,
     title: 'Record or Upload Voice',
     shortLabel: 'Source',
-    description: 'Every transmission begins in the studio booth where acoustic voice or test tones become a sampled digital waveform.',
+    description: 'Every transmission begins in the studio booth where acoustic voice or test tones become a sampled waveform.',
     equation: 'x[n] = m(n / fs),  fs = 24,000 Hz',
     room: 'studio_booth',
     signalColor: '#22c55e',
@@ -219,7 +255,7 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
     index: 1,
     title: 'Audio Conditioning',
     shortLabel: 'Condition',
-    description: 'In the Audio Control Room, pre-emphasis, DC high-pass, and voice band-limiting protect the modulator from overdriving.',
+    description: 'In the Audio Control Room, DC high-pass, low-pass, and optional FM pre-emphasis condition the message.',
     equation: 'm(t) = Gain · LPF{ HPF{ x(t) } }',
     room: 'control_room',
     signalColor: '#10b981',
@@ -230,8 +266,8 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
     index: 2,
     title: 'Carrier Generation',
     shortLabel: 'Carrier',
-    description: 'A precision synthesizer in the Transmitter Room generates a steady high-frequency sinusoidal carrier capable of radiating.',
-    equation: 'c(t) = cos(2π fc t)',
+    description: 'A precision synthesizer generates a steady high-frequency sinusoidal carrier capable of radiating.',
+    equation: 'c(t) = Ac cos(2π fc t)',
     room: 'tx_room',
     signalColor: '#8b5cf6',
     inputTag: 'Crystal Reference',
@@ -239,10 +275,10 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
   },
   {
     index: 3,
-    title: 'Modulation',
+    title: 'Modulation (Ch. 2–3)',
     shortLabel: 'Modulate',
-    description: 'The conditioned message shapes the carrier amplitude (AM/DSB/SSB) or instantaneous frequency/phase (FM/PM).',
-    equation: 'AM: [1 + μm(t)]cos(ωct) | FM: cos(ωct + 2πkf∫m dτ)',
+    description: 'The conditioned message shapes carrier amplitude (AM/DSB-SC/SSB/VSB) or instantaneous frequency/phase (FM/PM).',
+    equation: 'AM: [1+μm]cos(ωct) | SSB: m cos∓m̂sin | FM: cos(ωct+2πkf∫m)',
     room: 'tx_room',
     signalColor: '#0284c7',
     inputTag: 'Message m[n] + Carrier',
@@ -252,7 +288,7 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
     index: 4,
     title: 'RF Power Amplification',
     shortLabel: 'RF Amp',
-    description: 'The RF power amplifier boosts the modulated signal to broadcast Watts Pt before feeding the coaxial transmission line.',
+    description: 'The RF power amplifier boosts the modulated signal to broadcast Watts Pt before feeding the transmission line.',
     equation: 'Pt(dBm) = 10 log10(Pt_W · 1000)',
     room: 'tx_room',
     signalColor: '#0ea5e9',
@@ -263,7 +299,7 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
     index: 5,
     title: 'Tower Antenna Transmission',
     shortLabel: 'Antenna',
-    description: 'Currents surging up the Signal Valley lattice tower launch propagating electromagnetic waves across the valley.',
+    description: 'Currents surging up the lattice tower launch propagating electromagnetic waves across Signal Valley.',
     equation: 'EIRP(dBm) = Pt(dBm) + Gt(dBi)',
     room: 'outside',
     signalColor: '#38bdf8',
@@ -285,7 +321,7 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
     index: 7,
     title: 'Receiver Antenna & Tuning',
     shortLabel: 'Receive',
-    description: 'The selected radio captures the weakened wave, tunes its local oscillator to fc_rx, and isolates the channel passband.',
+    description: 'The selected radio captures the weakened wave, tunes its local oscillator (and fine tuning), and filters the passband.',
     equation: 'r_f[n] = BPF{ r[n] · exp(-j 2π Δf n/fs) }',
     room: 'outside',
     signalColor: '#06b6d4',
@@ -296,7 +332,7 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
     index: 8,
     title: 'Demodulation',
     shortLabel: 'Demodulate',
-    description: 'The receiver detector recovers baseband variations via envelope rectification, coherent mixing, or FM phase discrimination.',
+    description: 'The detector recovers baseband variations via envelope rectification, coherent mixing, FM discriminator, or PM PLL.',
     equation: 'm̂_raw[n] = Demod{ r_f[n] }',
     room: 'outside',
     signalColor: '#f59e0b',
@@ -307,7 +343,7 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
     index: 9,
     title: 'Audio Reconstruction & Speaker',
     shortLabel: 'Speaker',
-    description: 'Audio low-pass filtering removes residual carrier artifacts and drives the loudspeaker with your real recovered voice!',
+    description: 'Audio low-pass filtering (and optional FM de-emphasis) drives the loudspeaker with your real recovered audio!',
     equation: 'e[n] = m̂[n + τ] − m[n],  SNR_out(dB)',
     room: 'outside',
     signalColor: '#14b8a6',
@@ -319,7 +355,7 @@ export const FOLLOW_SIGNAL_STAGES: FollowSignalStageMeta[] = [
 const INITIAL_TRANSMITTERS: TransmitterConfig[] = [
   {
     id: 'tx-radio',
-    name: 'Signal Valley Broadcast Station',
+    name: 'Signal Valley AM/FM Broadcast Station',
     district: 'radio_station',
     kind: 'broadcast',
     position: { x: -26, y: groundHeightAt(-26, -18), z: -18 },
@@ -332,7 +368,11 @@ const INITIAL_TRANSMITTERS: TransmitterConfig[] = [
     digitalModulation: 'QPSK',
     isDigital: false,
     modulationIndex: 0.75,
+    carrierAmplitudeAc: 1.0,
+    ssbSideband: 'USB',
+    vsbVestigeRatio: 0.25,
     fmDeviationKHz: 25,
+    fmPreEmphasisEnabled: false,
     pmSensitivityRad: 1.5,
     messageFreqHz: 500,
     messageAmplitude: 1.0,
@@ -344,56 +384,124 @@ const INITIAL_TRANSMITTERS: TransmitterConfig[] = [
     bitSequence: '1011010011010010',
   },
   {
-    id: 'tx-cell',
-    name: 'Digital District Cellular Tower',
-    district: 'digital_district',
-    kind: 'cellular',
-    position: { x: -34, y: groundHeightAt(-34, 28), z: 28 },
-    antennaHeightM: 28,
+    id: 'tx-lab-dsb',
+    name: 'Analog Lab Bench Exciter (DSB-SC / Ch 1)',
+    district: 'engineering_lab',
+    kind: 'lab',
+    position: { x: -16, y: groundHeightAt(-16, 6), z: 6 },
+    antennaHeightM: 12,
     enabled: true,
-    carrierFreqMHz: 1850,
-    powerWatts: 25,
-    antennaGainDBi: 8.0,
-    modulation: 'FM',
+    carrierFreqMHz: 14.2,
+    powerWatts: 80,
+    antennaGainDBi: 3.0,
+    modulation: 'DSB-SC',
     digitalModulation: 'QPSK',
-    isDigital: true,
+    isDigital: false,
     modulationIndex: 0.8,
+    carrierAmplitudeAc: 1.0,
+    ssbSideband: 'USB',
+    vsbVestigeRatio: 0.25,
     fmDeviationKHz: 20,
-    pmSensitivityRad: 1.2,
-    messageFreqHz: 1000,
+    fmPreEmphasisEnabled: false,
+    pmSensitivityRad: 1.4,
+    messageFreqHz: 450,
     messageAmplitude: 1.0,
-    messageSource: 'sine',
+    messageSource: 'voice_demo',
     directional: false,
     azimuthDeg: 0,
     beamwidthDeg: 360,
-    bitRateKbps: 128,
-    bitSequence: '1101001010110110',
+    bitRateKbps: 64,
+    bitSequence: '1011010011010010',
   },
   {
-    id: 'tx-sat',
-    name: 'Satellite Ground Uplink Dish',
-    district: 'satellite_station',
-    kind: 'satellite',
-    position: { x: 34, y: groundHeightAt(34, 34), z: 34 },
-    antennaHeightM: 12,
+    id: 'tx-amateur',
+    name: 'Amateur Radio HF Station (SSB)',
+    district: 'amateur_station',
+    kind: 'amateur',
+    position: { x: -34, y: groundHeightAt(-34, 26), z: 26 },
+    antennaHeightM: 22,
     enabled: true,
-    carrierFreqMHz: 1420,
-    powerWatts: 60,
-    antennaGainDBi: 18.0,
-    modulation: 'PM',
+    carrierFreqMHz: 14.2,
+    powerWatts: 100,
+    antennaGainDBi: 6.5,
+    modulation: 'SSB',
     digitalModulation: 'BPSK',
-    isDigital: true,
+    isDigital: false,
+    modulationIndex: 0.85,
+    carrierAmplitudeAc: 1.0,
+    ssbSideband: 'USB',
+    vsbVestigeRatio: 0.25,
+    fmDeviationKHz: 15,
+    fmPreEmphasisEnabled: false,
+    pmSensitivityRad: 1.2,
+    messageFreqHz: 500,
+    messageAmplitude: 1.0,
+    messageSource: 'voice_demo',
+    directional: false,
+    azimuthDeg: 0,
+    beamwidthDeg: 360,
+    bitRateKbps: 64,
+    bitSequence: '1011010011010010',
+  },
+  {
+    id: 'tx-tv',
+    name: 'Analog Television Studio (VSB)',
+    district: 'tv_station',
+    kind: 'tv',
+    position: { x: 32, y: groundHeightAt(32, 24), z: 24 },
+    antennaHeightM: 32,
+    enabled: true,
+    carrierFreqMHz: 67.25,
+    powerWatts: 180,
+    antennaGainDBi: 6.0,
+    modulation: 'VSB',
+    digitalModulation: 'BPSK',
+    isDigital: false,
     modulationIndex: 0.8,
-    fmDeviationKHz: 30,
+    carrierAmplitudeAc: 1.0,
+    ssbSideband: 'USB',
+    vsbVestigeRatio: 0.25,
+    fmDeviationKHz: 25,
+    fmPreEmphasisEnabled: false,
     pmSensitivityRad: 1.4,
     messageFreqHz: 1200,
     messageAmplitude: 1.0,
-    messageSource: 'sine',
-    directional: true,
-    azimuthDeg: -135,
-    beamwidthDeg: 32,
-    bitRateKbps: 256,
-    bitSequence: '1010110011100101',
+    messageSource: 'voice_demo',
+    directional: false,
+    azimuthDeg: 0,
+    beamwidthDeg: 360,
+    bitRateKbps: 64,
+    bitSequence: '1011010011010010',
+  },
+  {
+    id: 'tx-twoway',
+    name: 'Two-Way Handheld Transceiver A (FM/PM)',
+    district: 'twoway_zone',
+    kind: 'twoway',
+    position: { x: -14, y: groundHeightAt(-14, 24), z: 24 },
+    antennaHeightM: 2.2,
+    enabled: true,
+    carrierFreqMHz: 46.5,
+    powerWatts: 15,
+    antennaGainDBi: 1.5,
+    modulation: 'PM',
+    digitalModulation: 'BPSK',
+    isDigital: false,
+    modulationIndex: 0.8,
+    carrierAmplitudeAc: 1.0,
+    ssbSideband: 'USB',
+    vsbVestigeRatio: 0.25,
+    fmDeviationKHz: 12,
+    fmPreEmphasisEnabled: false,
+    pmSensitivityRad: 1.4,
+    messageFreqHz: 450,
+    messageAmplitude: 1.0,
+    messageSource: 'triangle',
+    directional: false,
+    azimuthDeg: 0,
+    beamwidthDeg: 360,
+    bitRateKbps: 64,
+    bitSequence: '1011010011010010',
   },
 ];
 
@@ -406,10 +514,14 @@ const INITIAL_RECEIVERS: ReceiverConfig[] = [
     position: { x: -4, y: groundHeightAt(-4, 20), z: 20 },
     antennaHeightM: 1.5,
     tunedFreqMHz: 98.5,
+    fineTuningOffsetHz: 0,
     antennaGainDBi: 0,
     bandwidthKHz: 180,
     noiseFigureDB: 5,
     amDetector: 'envelope',
+    envelopeRcTimeConstantMs: 0,
+    deEmphasisEnabled: true,
+    pmPllTrackingEnabled: false,
     movable: true,
     volume: 0.72,
     muted: false,
@@ -417,16 +529,20 @@ const INITIAL_RECEIVERS: ReceiverConfig[] = [
   },
   {
     id: 'rx-home',
-    name: 'Maple Street Home Receiver',
+    name: 'Maple Street Home Radio',
     district: 'neighborhood',
     kind: 'home_radio',
     position: { x: 10, y: groundHeightAt(10, -22), z: -22 },
     antennaHeightM: 6.0,
     tunedFreqMHz: 98.5,
+    fineTuningOffsetHz: 0,
     antennaGainDBi: 2.5,
     bandwidthKHz: 180,
     noiseFigureDB: 4.5,
     amDetector: 'envelope',
+    envelopeRcTimeConstantMs: 0,
+    deEmphasisEnabled: true,
+    pmPllTrackingEnabled: false,
     movable: false,
     volume: 0.65,
     muted: false,
@@ -440,10 +556,14 @@ const INITIAL_RECEIVERS: ReceiverConfig[] = [
     position: { x: 2, y: groundHeightAt(2, 0), z: 0 },
     antennaHeightM: 1.8,
     tunedFreqMHz: 98.5,
+    fineTuningOffsetHz: 0,
     antennaGainDBi: 1.0,
     bandwidthKHz: 180,
     noiseFigureDB: 5.5,
     amDetector: 'envelope',
+    envelopeRcTimeConstantMs: 0,
+    deEmphasisEnabled: true,
+    pmPllTrackingEnabled: false,
     movable: false,
     volume: 0.6,
     muted: false,
@@ -457,48 +577,81 @@ const INITIAL_RECEIVERS: ReceiverConfig[] = [
     position: { x: 43, y: groundHeightAt(43, -10), z: -10 },
     antennaHeightM: 4.0,
     tunedFreqMHz: 98.5,
+    fineTuningOffsetHz: 0,
     antennaGainDBi: 2.0,
     bandwidthKHz: 180,
     noiseFigureDB: 5.0,
     amDetector: 'envelope',
+    envelopeRcTimeConstantMs: 0,
+    deEmphasisEnabled: true,
+    pmPllTrackingEnabled: false,
     movable: true,
     volume: 0.68,
     muted: false,
     labelShort: 'Rural Radio',
   },
   {
-    id: 'rx-mobile',
-    name: 'Digital District Mobile Handset',
-    district: 'digital_district',
-    kind: 'mobile_phone',
-    position: { x: -24, y: groundHeightAt(-24, 24), z: 24 },
-    antennaHeightM: 1.5,
-    tunedFreqMHz: 1850,
-    antennaGainDBi: 0,
-    bandwidthKHz: 350,
-    noiseFigureDB: 6,
+    id: 'rx-amateur',
+    name: 'Remote Amateur Radio Operator (SSB)',
+    district: 'amateur_station',
+    kind: 'amateur_transceiver',
+    position: { x: 24, y: groundHeightAt(24, 34), z: 34 },
+    antennaHeightM: 10.0,
+    tunedFreqMHz: 14.2,
+    fineTuningOffsetHz: 0,
+    antennaGainDBi: 4.5,
+    bandwidthKHz: 32,
+    noiseFigureDB: 4.0,
     amDetector: 'synchronous',
+    envelopeRcTimeConstantMs: 0,
+    deEmphasisEnabled: false,
+    pmPllTrackingEnabled: false,
     movable: true,
-    volume: 0.55,
+    volume: 0.68,
     muted: false,
-    labelShort: 'Mobile Phone',
+    labelShort: 'Amateur RX',
   },
   {
-    id: 'rx-sat-dish',
-    name: 'Telemetry Relay Dish',
-    district: 'satellite_station',
-    kind: 'ground_dish',
-    position: { x: 20, y: groundHeightAt(20, 32), z: 32 },
-    antennaHeightM: 5.0,
-    tunedFreqMHz: 1420,
-    antennaGainDBi: 14,
-    bandwidthKHz: 400,
-    noiseFigureDB: 3.0,
+    id: 'rx-tv',
+    name: 'Living Room Analog Television (VSB)',
+    district: 'neighborhood',
+    kind: 'tv_receiver',
+    position: { x: 10, y: groundHeightAt(10, -22), z: -22 },
+    antennaHeightM: 7.5,
+    tunedFreqMHz: 67.25,
+    fineTuningOffsetHz: 0,
+    antennaGainDBi: 4.0,
+    bandwidthKHz: 140,
+    noiseFigureDB: 4.5,
     amDetector: 'synchronous',
+    envelopeRcTimeConstantMs: 0,
+    deEmphasisEnabled: false,
+    pmPllTrackingEnabled: false,
     movable: false,
-    volume: 0.55,
+    volume: 0.62,
     muted: false,
-    labelShort: 'Sat Dish',
+    labelShort: 'Living Room TV',
+  },
+  {
+    id: 'rx-twoway',
+    name: 'Two-Way Handheld Transceiver B',
+    district: 'twoway_zone',
+    kind: 'twoway_handset',
+    position: { x: -6, y: groundHeightAt(-6, 30), z: 30 },
+    antennaHeightM: 2.0,
+    tunedFreqMHz: 46.5,
+    fineTuningOffsetHz: 0,
+    antennaGainDBi: 1.5,
+    bandwidthKHz: 80,
+    noiseFigureDB: 5.0,
+    amDetector: 'synchronous',
+    envelopeRcTimeConstantMs: 0,
+    deEmphasisEnabled: true,
+    pmPllTrackingEnabled: true,
+    movable: true,
+    volume: 0.65,
+    muted: false,
+    labelShort: 'Two-Way RX',
   },
 ];
 
@@ -507,17 +660,23 @@ export const DISTRICT_CAMERA_PRESETS: Record<
   { position: [number, number, number]; target: [number, number, number]; label: string }
 > = {
   overview: { position: [56, 48, 62], target: [0, 2, 2], label: 'Signal Valley Overview' },
-  radio_station: { position: [-10, 14, -1], target: [-26, 3.5, -18], label: 'Radio Station' },
-  neighborhood: { position: [28, 22, -2], target: [10, 3, -18], label: 'Neighborhood' },
+  radio_station: { position: [-10, 14, -1], target: [-26, 3.5, -18], label: 'AM/FM Radio Station' },
+  neighborhood: { position: [26, 20, -2], target: [10, 3, -18], label: 'Neighborhood & Home TV' },
   park: { position: [10, 12, 33], target: [-4, 1.5, 20], label: 'Community Park' },
   mountain: { position: [70, 26, 14], target: [44, 5, -11], label: 'Mountain & Rural' },
-  digital_district: { position: [-14, 19, 44], target: [-34, 4, 27], label: 'Digital District' },
-  satellite_station: { position: [54, 24, 54], target: [30, 5, 33], label: 'Satellite Station' },
   engineering_lab: { position: [-2, 14, 20], target: [-16, 2.5, 6], label: 'Engineering Lab' },
+  amateur_station: { position: [-16, 15, 42], target: [-34, 3.5, 26], label: 'Amateur Radio Station' },
+  tv_station: { position: [48, 17, 42], target: [32, 3.5, 24], label: 'Analog TV Studio' },
+  twoway_zone: { position: [4, 12, 38], target: [-10, 2.0, 27], label: 'Two-Way Radio Area' },
+  digital_district: { position: [-16, 15, 42], target: [-34, 3.5, 26], label: 'Amateur Radio Station' },
+  satellite_station: { position: [48, 17, 42], target: [32, 3.5, 24], label: 'Analog TV Studio' },
 };
 
 const STATION_BASE_Y = groundHeightAt(-26, -18);
 const HOUSE2_BASE_Y = groundHeightAt(10, -22);
+const LAB_BASE_Y = groundHeightAt(-16, 6);
+const AMATEUR_BASE_Y = groundHeightAt(-34, 26);
+const TV_BASE_Y = groundHeightAt(32, 24);
 
 export const ROOM_CAMERA_PRESETS: Record<
   Exclude<ActiveRoomId, 'outside'>,
@@ -544,9 +703,24 @@ export const ROOM_CAMERA_PRESETS: Record<
     label: 'Transmitter Room',
   },
   living_room: {
-    position: [10.0, HOUSE2_BASE_Y + 4.6, -15.6],
-    target: [10.0, HOUSE2_BASE_Y + 1.2, -22.0],
-    label: 'Maple Street Living Room',
+    position: [10.0, HOUSE2_BASE_Y + 4.8, -15.4],
+    target: [10.0, HOUSE2_BASE_Y + 1.2, -22.2],
+    label: 'Maple Street Living Room (Radio & TV)',
+  },
+  eng_lab: {
+    position: [-16.0, LAB_BASE_Y + 5.2, 13.0],
+    target: [-16.0, LAB_BASE_Y + 1.6, 4.6],
+    label: 'Analog Communication Lab',
+  },
+  amateur_station: {
+    position: [-34.0, AMATEUR_BASE_Y + 4.8, 32.8],
+    target: [-34.0, AMATEUR_BASE_Y + 1.5, 25.4],
+    label: 'Amateur Radio Shack (SSB)',
+  },
+  tv_studio: {
+    position: [32.0, TV_BASE_Y + 5.2, 31.8],
+    target: [32.0, TV_BASE_Y + 1.8, 23.0],
+    label: 'Analog TV Broadcast Studio (VSB)',
   },
 };
 
@@ -617,6 +791,38 @@ function computeSessionFrom(params: {
   });
 }
 
+function computeVsbFrom(params: {
+  transmitters: TransmitterConfig[];
+  receivers: ReceiverConfig[];
+  selectedTxId: string;
+  selectedRxId: string;
+  channelEnv: ChannelEnvironmentConfig;
+  vsbPattern: VsbTestPatternId;
+  vsbCustomFrame: Float32Array | null;
+  noiseSeed: number;
+}): VsbVideoResult {
+  const tvTx =
+    params.transmitters.find((t) => t.id === 'tx-tv') ??
+    params.transmitters.find((t) => t.id === params.selectedTxId) ??
+    params.transmitters[0];
+  const tvRx =
+    params.receivers.find((r) => r.id === 'rx-tv') ??
+    params.receivers.find((r) => r.id === params.selectedRxId) ??
+    params.receivers[0];
+  const link = evaluateLinkBudget(tvTx, tvRx, params.channelEnv);
+  const frame = params.vsbCustomFrame ?? generateGrayscaleTestPattern(params.vsbPattern, 64, 48);
+  return simulateVsbTvTransmission({
+    sourceFrame: frame,
+    width: 64,
+    height: 48,
+    vestigeRatio: tvTx.vsbVestigeRatio ?? 0.25,
+    snrPreDB: link.snrPreDB,
+    rxBandwidthKHz: tvRx.bandwidthKHz,
+    multipathEnabled: params.channelEnv.multipathEnabled,
+    noiseSeed: params.noiseSeed,
+  });
+}
+
 const INITIAL_SESSION = computeSessionFrom({
   transmitters: INITIAL_TRANSMITTERS,
   receivers: INITIAL_RECEIVERS,
@@ -629,13 +835,22 @@ const INITIAL_SESSION = computeSessionFrom({
   noiseSeed: 1337,
 });
 
+const INITIAL_VSB_VIDEO = computeVsbFrom({
+  transmitters: INITIAL_TRANSMITTERS,
+  receivers: INITIAL_RECEIVERS,
+  selectedTxId: 'tx-tv',
+  selectedRxId: 'rx-tv',
+  channelEnv: INITIAL_CHANNEL_ENV,
+  vsbPattern: 'station_card',
+  vsbCustomFrame: null,
+  noiseSeed: 1337,
+});
+
 export interface CommStoreState {
-  // World simulation entities
   transmitters: TransmitterConfig[];
   receivers: ReceiverConfig[];
   channelEnv: ChannelEnvironmentConfig;
 
-  // Shared End-to-End DSP Session state
   audioSource: AudioSourceBuffer;
   conditionerConfig: AudioConditionerConfig;
   rxDspConfig: ReceiverDspConfig;
@@ -643,7 +858,16 @@ export interface CommStoreState {
   signalSession: SignalSession;
   lastAffectedFromStage: number | null;
 
-  // Selection, Enterable Interiors, Receiver X-Ray & Camera focus
+  vsbPattern: VsbTestPatternId;
+  vsbCustomFrame: Float32Array | null;
+  vsbVideoResult: VsbVideoResult;
+
+  fourierConfig: FourierLabConfig;
+  noiseLabConfig: NoiseLabConfig;
+  compareConfig: CompareSystemsConfig;
+  selectedChapterFilter: 1 | 2 | 3 | 4;
+  simpleMode: boolean;
+
   selectedObjectId: string;
   selectedTxId: string;
   selectedRxId: string;
@@ -658,30 +882,26 @@ export interface CommStoreState {
     nonce: number;
   } | null;
 
-  // Follow My Signal guided documentary journey
   followSignalActive: boolean;
   followSignalPaused: boolean;
   followStageIndex: number;
   completedFollowStages: number[];
 
-  // Modes & navigation
   simMode: SimMode;
   activeTool: ToolbarTool;
   activeSection: TopSection;
   drawerExpanded: boolean;
   drawerHeightPx: number;
-  drawerTab: 'waveforms' | 'spectrum' | 'sampling' | 'digital' | 'circuits' | 'equations';
+  drawerTab: 'waveforms' | 'spectrum' | 'foundations' | 'tv_pll' | 'circuits' | 'equations';
   inspectorOpen: boolean;
   zenMode: boolean;
   studioRecorderOpen: boolean;
   instrumentZoomType: InstrumentZoomType;
 
-  // Visual settings
   theme: 'light' | 'dark';
   graphicsQuality: GraphicsQuality;
   signalViz: SignalVizConfig;
 
-  // Audio playback & recording state
   playbackTrack: PlaybackTrackType;
   playbackPlaying: boolean;
   playbackLoop: boolean;
@@ -689,17 +909,11 @@ export interface CommStoreState {
   micRecordingActive: boolean;
   audioStatusMessage: string | null;
 
-  // Distance measurement tool
   measurePoints: [Vec3 | null, Vec3 | null];
 
-  // Sampling lab state
-  samplingConfig: SamplingLabConfig;
-
-  // Guided experiments state
   activeExperimentId: string;
   completedExperiments: string[];
 
-  // Actions
   setTheme: (theme: 'light' | 'dark') => void;
   setGraphicsQuality: (q: GraphicsQuality) => void;
   setSimMode: (mode: SimMode) => void;
@@ -712,6 +926,14 @@ export interface CommStoreState {
   setZenMode: (zen: boolean) => void;
   setStudioRecorderOpen: (open: boolean) => void;
   setInstrumentZoomType: (t: InstrumentZoomType) => void;
+  setSimpleMode: (simple: boolean) => void;
+  setSelectedChapterFilter: (ch: 1 | 2 | 3 | 4) => void;
+
+  setVsbPattern: (pattern: VsbTestPatternId) => void;
+  setVsbCustomFrame: (frame: Float32Array | null) => void;
+  updateFourierConfig: (patch: Partial<FourierLabConfig>) => void;
+  updateNoiseLabConfig: (patch: Partial<NoiseLabConfig>) => void;
+  updateCompareConfig: (patch: Partial<CompareSystemsConfig>) => void;
 
   selectObject: (objectId: string) => void;
   focusDistrict: (district: DistrictId) => void;
@@ -742,7 +964,6 @@ export interface CommStoreState {
   moveReceiverPosition: (rxId: string, pos: Vec3) => void;
   updateChannelEnv: (patch: Partial<ChannelEnvironmentConfig>) => void;
   updateSignalViz: (patch: Partial<SignalVizConfig>) => void;
-  updateSamplingConfig: (patch: Partial<SamplingLabConfig>) => void;
 
   setPlaybackTrack: (track: PlaybackTrackType) => void;
   setPlaybackPlaying: (playing: boolean) => void;
@@ -812,6 +1033,28 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
   signalSession: INITIAL_SESSION,
   lastAffectedFromStage: null,
 
+  vsbPattern: 'station_card',
+  vsbCustomFrame: null,
+  vsbVideoResult: INITIAL_VSB_VIDEO,
+
+  fourierConfig: {
+    fundamentalHz: 300,
+    harmonics: createDefaultFourierHarmonics(),
+  },
+  noiseLabConfig: {
+    processType: 'gaussian_white',
+    stdDev: 0.45,
+    coloredCutoffRatio: 0.2,
+    seed: 417,
+  },
+  compareConfig: {
+    schemeA: 'AM',
+    schemeB: 'FM',
+    fairMode: 'equal_tx_power',
+  },
+  selectedChapterFilter: 1,
+  simpleMode: false,
+
   selectedObjectId: 'tx-radio',
   selectedTxId: 'tx-radio',
   selectedRxId: 'rx-park',
@@ -857,12 +1100,6 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
 
   measurePoints: [null, null],
 
-  samplingConfig: {
-    signalFreqHz: 200,
-    sampleRateHz: 1000,
-    quantizationBits: 6,
-  },
-
   activeExperimentId: GUIDED_EXPERIMENTS[0].id,
   completedExperiments: loadCompletedExperiments(),
 
@@ -890,7 +1127,10 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
       },
       drawerExpanded: simMode === 'analysis' ? true : state.drawerExpanded,
       activeSection: simMode === 'experiment' ? 'experiments' : state.activeSection,
-      rxXrayOpen: simMode === 'xray' && state.receivers.some((r) => r.id === state.selectedObjectId) ? true : state.rxXrayOpen,
+      rxXrayOpen:
+        simMode === 'xray' && state.receivers.some((r) => r.id === state.selectedObjectId)
+          ? true
+          : state.rxXrayOpen,
     }));
   },
 
@@ -917,6 +1157,42 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
   setZenMode: (zenMode) => set({ zenMode }),
   setStudioRecorderOpen: (studioRecorderOpen) => set({ studioRecorderOpen }),
   setInstrumentZoomType: (instrumentZoomType) => set({ instrumentZoomType }),
+  setSimpleMode: (simpleMode) => set({ simpleMode }),
+  setSelectedChapterFilter: (selectedChapterFilter) => set({ selectedChapterFilter }),
+
+  setVsbPattern: (vsbPattern) => {
+    set((state) => ({
+      vsbPattern,
+      vsbCustomFrame: null,
+      vsbVideoResult: computeVsbFrom({
+        ...state,
+        vsbPattern,
+        vsbCustomFrame: null,
+      }),
+    }));
+  },
+
+  setVsbCustomFrame: (vsbCustomFrame) => {
+    set((state) => ({
+      vsbCustomFrame,
+      vsbVideoResult: computeVsbFrom({
+        ...state,
+        vsbCustomFrame,
+      }),
+    }));
+  },
+
+  updateFourierConfig: (patch) => {
+    set((state) => ({ fourierConfig: { ...state.fourierConfig, ...patch } }));
+  },
+
+  updateNoiseLabConfig: (patch) => {
+    set((state) => ({ noiseLabConfig: { ...state.noiseLabConfig, ...patch } }));
+  },
+
+  updateCompareConfig: (patch) => {
+    set((state) => ({ compareConfig: { ...state.compareConfig, ...patch } }));
+  },
 
   selectObject: (objectId) => {
     const state = get();
@@ -981,13 +1257,24 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
     const rx = state.receivers.find((r) => r.id === objectId);
 
     if (tx) {
+      // Match natural receiver for specialized stations
+      const naturalRxId =
+        tx.id === 'tx-tv'
+          ? 'rx-tv'
+          : tx.id === 'tx-amateur'
+            ? 'rx-amateur'
+            : tx.id === 'tx-twoway'
+              ? 'rx-twoway'
+              : state.selectedRxId;
       const nextSession = computeSessionFrom({
         ...state,
         selectedTxId: tx.id,
+        selectedRxId: naturalRxId,
       });
       set({
         selectedObjectId: objectId,
         selectedTxId: tx.id,
+        selectedRxId: naturalRxId,
         signalSession: nextSession,
         inspectorOpen: true,
         cameraPresetRequest: {
@@ -1002,19 +1289,24 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
 
     if (rx) {
       const matchedTx =
-        state.transmitters.find((t) => Math.abs(t.carrierFreqMHz - rx.tunedFreqMHz) < 5) ||
-        state.selectedTxId;
-      const resolvedTxId = typeof matchedTx === 'string' ? matchedTx : matchedTx.id;
+        rx.id === 'rx-tv'
+          ? 'tx-tv'
+          : rx.id === 'rx-amateur'
+            ? 'tx-amateur'
+            : rx.id === 'rx-twoway'
+              ? 'tx-twoway'
+              : state.transmitters.find((t) => Math.abs(t.carrierFreqMHz - rx.tunedFreqMHz) < 5)?.id ??
+                state.selectedTxId;
       const nextSession = computeSessionFrom({
         ...state,
-        selectedTxId: resolvedTxId,
+        selectedTxId: matchedTx,
         selectedRxId: rx.id,
       });
 
       set({
         selectedObjectId: objectId,
         selectedRxId: rx.id,
-        selectedTxId: resolvedTxId,
+        selectedTxId: matchedTx,
         signalSession: nextSession,
         inspectorOpen: true,
         cameraPresetRequest: {
@@ -1028,10 +1320,21 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
     }
 
     if (objectId === 'engineering_lab') {
+      const nextSession = computeSessionFrom({
+        ...state,
+        selectedTxId: 'tx-lab-dsb',
+      });
       set({
-        selectedObjectId: 'engineering_lab',
-        activeSection: 'lab',
+        selectedObjectId: 'tx-lab-dsb',
+        selectedTxId: 'tx-lab-dsb',
+        signalSession: nextSession,
+        activeRoom: 'eng_lab',
         inspectorOpen: true,
+        cameraPresetRequest: {
+          id: 'eng_lab',
+          ...ROOM_CAMERA_PRESETS.eng_lab,
+          nonce: Date.now(),
+        },
       });
       return;
     }
@@ -1069,12 +1372,35 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
 
   enterRoom: (room) => {
     const preset = ROOM_CAMERA_PRESETS[room];
+    const nextTxId =
+      room === 'eng_lab'
+        ? 'tx-lab-dsb'
+        : room === 'amateur_station'
+          ? 'tx-amateur'
+          : room === 'tv_studio'
+            ? 'tx-tv'
+            : 'tx-radio';
+    const nextRxId =
+      room === 'living_room'
+        ? 'rx-home'
+        : room === 'tv_studio'
+          ? 'rx-tv'
+          : room === 'amateur_station'
+            ? 'rx-amateur'
+            : undefined;
+    const state = get();
+    const nextSession = computeSessionFrom({
+      ...state,
+      selectedTxId: nextTxId,
+      selectedRxId: nextRxId ?? state.selectedRxId,
+    });
     set({
       activeRoom: room,
       rxXrayOpen: false,
-      selectedObjectId: room === 'living_room' ? 'rx-home' : 'tx-radio',
-      selectedTxId: 'tx-radio',
-      ...(room === 'living_room' ? { selectedRxId: 'rx-home' } : {}),
+      selectedObjectId: room === 'living_room' ? 'rx-home' : nextTxId,
+      selectedTxId: nextTxId,
+      ...(nextRxId ? { selectedRxId: nextRxId } : {}),
+      signalSession: nextSession,
       inspectorOpen: true,
       cameraPresetRequest: {
         id: room,
@@ -1087,10 +1413,16 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
 
   exitBuilding: () => {
     const state = get();
-    const isHome = state.activeRoom === 'living_room';
-    const preset = isHome
-      ? DISTRICT_CAMERA_PRESETS.neighborhood
-      : DISTRICT_CAMERA_PRESETS.radio_station;
+    const preset =
+      state.activeRoom === 'living_room'
+        ? DISTRICT_CAMERA_PRESETS.neighborhood
+        : state.activeRoom === 'eng_lab'
+          ? DISTRICT_CAMERA_PRESETS.engineering_lab
+          : state.activeRoom === 'amateur_station'
+            ? DISTRICT_CAMERA_PRESETS.amateur_station
+            : state.activeRoom === 'tv_studio'
+              ? DISTRICT_CAMERA_PRESETS.tv_station
+              : DISTRICT_CAMERA_PRESETS.radio_station;
     set({
       activeRoom: 'outside',
       cameraPresetRequest: {
@@ -1167,7 +1499,7 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
       activeRoom: stage.room,
       rxXrayOpen: isRxStage,
       selectedRxBlockId: isRxStage ? nextRxBlock : state.selectedRxBlockId,
-      selectedObjectId: isRxStage ? state.selectedRxId : 'tx-radio',
+      selectedObjectId: isRxStage ? state.selectedRxId : state.selectedTxId,
       cameraPresetRequest: {
         id: `follow-${clamped}`,
         ...cam,
@@ -1290,16 +1622,21 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
         ...state,
         noiseSeed,
       });
-      return { noiseSeed, signalSession, lastAffectedFromStage: 6 };
+      const vsbVideoResult = computeVsbFrom({
+        ...state,
+        noiseSeed,
+      });
+      return { noiseSeed, signalSession, vsbVideoResult, lastAffectedFromStage: 6 };
     });
   },
 
   updateTransmitter: (txId, patch) => {
     set((state) => {
-      const nextTx = state.transmitters.map((t) => (t.id === txId ? { ...t, ...patch } : t));
+      const nextTx = state.transmitters.map((t) =>
+        t.id === txId ? { ...t, ...patch, isDigital: false } : t
+      );
       const targetTx = nextTx.find((t) => t.id === txId) ?? nextTx[0];
 
-      // Refresh synthesized AudioSourceBuffer only when switching to or adjusting a generated source
       let nextSource = state.audioSource;
       const isSynth =
         targetTx.messageSource !== 'mic' && targetTx.messageSource !== 'audio_file';
@@ -1323,6 +1660,10 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
         transmitters: nextTx,
         audioSource: nextSource,
       });
+      const vsbVideoResult = computeVsbFrom({
+        ...state,
+        transmitters: nextTx,
+      });
 
       const affected =
         patch.messageSource !== undefined || patch.messageFreqHz !== undefined
@@ -1337,6 +1678,7 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
         transmitters: nextTx,
         audioSource: nextSource,
         signalSession,
+        vsbVideoResult,
         lastAffectedFromStage: affected,
       };
     });
@@ -1349,11 +1691,20 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
         ...state,
         receivers: nextRx,
       });
+      const vsbVideoResult = computeVsbFrom({
+        ...state,
+        receivers: nextRx,
+      });
       const affected =
-        patch.amDetector !== undefined ? 8 : patch.volume !== undefined ? 9 : 7;
+        patch.amDetector !== undefined || patch.pmPllTrackingEnabled !== undefined
+          ? 8
+          : patch.volume !== undefined
+            ? 9
+            : 7;
       return {
         receivers: nextRx,
         signalSession,
+        vsbVideoResult,
         lastAffectedFromStage: affected,
       };
     });
@@ -1371,9 +1722,14 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
         ...state,
         receivers: nextRx,
       });
+      const vsbVideoResult = computeVsbFrom({
+        ...state,
+        receivers: nextRx,
+      });
       return {
         receivers: nextRx,
         signalSession,
+        vsbVideoResult,
         lastAffectedFromStage: 6,
       };
     });
@@ -1386,9 +1742,14 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
         ...state,
         channelEnv,
       });
+      const vsbVideoResult = computeVsbFrom({
+        ...state,
+        channelEnv,
+      });
       return {
         channelEnv,
         signalSession,
+        vsbVideoResult,
         lastAffectedFromStage: 6,
       };
     });
@@ -1396,10 +1757,6 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
 
   updateSignalViz: (patch) => {
     set((state) => ({ signalViz: { ...state.signalViz, ...patch } }));
-  },
-
-  updateSamplingConfig: (patch) => {
-    set((state) => ({ samplingConfig: { ...state.samplingConfig, ...patch } }));
   },
 
   setPlaybackTrack: (playbackTrack) => set({ playbackTrack }),
@@ -1429,7 +1786,7 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
 
     set((state) => {
       const nextTx = state.transmitters.map((t) =>
-        t.id === exp.focusTxId ? { ...t, ...exp.presetTxPatch } : t
+        t.id === exp.focusTxId ? { ...t, ...exp.presetTxPatch, isDigital: false } : t
       );
       const nextRx = state.receivers.map((r) =>
         r.id === exp.focusRxId
@@ -1438,8 +1795,14 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
               ...(exp.presetRxFreqMHz !== undefined
                 ? { tunedFreqMHz: exp.presetRxFreqMHz }
                 : {}),
+              ...(exp.presetRxFineOffsetHz !== undefined
+                ? { fineTuningOffsetHz: exp.presetRxFineOffsetHz }
+                : {}),
               ...(exp.presetRxBandwidthKHz !== undefined
                 ? { bandwidthKHz: exp.presetRxBandwidthKHz }
+                : {}),
+              ...(exp.presetAmDetector !== undefined
+                ? { amDetector: exp.presetAmDetector }
                 : {}),
             }
           : r
@@ -1488,9 +1851,16 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
         rxDspConfig: nextRxDsp,
         audioSource: nextSource,
       });
+      const vsbVideoResult = computeVsbFrom({
+        ...state,
+        transmitters: nextTx,
+        receivers: nextRx,
+        channelEnv: nextEnv,
+      });
 
       return {
         activeExperimentId: expId,
+        selectedChapterFilter: exp.chapter,
         selectedTxId: exp.focusTxId,
         selectedRxId: exp.focusRxId,
         selectedObjectId: exp.focusRxId,
@@ -1500,16 +1870,10 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
         rxDspConfig: nextRxDsp,
         audioSource: nextSource,
         signalSession,
+        vsbVideoResult,
         activeRoom: 'outside',
         rxXrayOpen: false,
-        drawerTab:
-          exp.id === 'exp-sampling-aliasing' || exp.id === 'exp-pcm-quantization'
-            ? 'sampling'
-            : exp.id === 'exp-digital-constellation' || exp.id === 'exp-digital-ber'
-              ? 'digital'
-              : exp.id === 'exp-fourier-analysis'
-                ? 'spectrum'
-                : 'waveforms',
+        drawerTab: exp.openLabTab ?? 'waveforms',
         drawerExpanded: true,
         activeSection: 'world',
         cameraPresetRequest: {

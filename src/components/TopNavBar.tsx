@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass } from 'lucide-react';
+import { Compass, Settings } from 'lucide-react';
 import { TopSection, useCommStore } from '../store/useCommStore';
 
 export const TopNavBar: React.FC = () => {
@@ -11,10 +11,10 @@ export const TopNavBar: React.FC = () => {
 
   const navItems: Array<{ id: TopSection; label: string }> = [
     { id: 'world', label: 'Explore World' },
+    { id: 'chapters', label: 'Course Chapters' },
     { id: 'experiments', label: 'Experiments' },
+    { id: 'compare', label: 'Compare Systems' },
     { id: 'lab', label: 'Engineering Lab' },
-    { id: 'guide', label: 'Learning Guide' },
-    { id: 'settings', label: 'Settings' },
   ];
 
   const handleFollowClick = () => {
@@ -26,7 +26,7 @@ export const TopNavBar: React.FC = () => {
   };
 
   return (
-    <header className="h-13 w-full px-5 flex items-center justify-between gap-8 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 z-30 shrink-0">
+    <header className="h-13 w-full px-5 flex items-center justify-between gap-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 z-30 shrink-0">
       {/* Zone 1: Single text element wordmark */}
       <button
         onClick={() => setActiveSection('world')}
@@ -55,8 +55,8 @@ export const TopNavBar: React.FC = () => {
         })}
       </nav>
 
-      {/* Zone 3: Follow My Signal primary action */}
-      <div className="flex items-center shrink-0">
+      {/* Zone 3: Follow My Signal primary CTA + compact Settings icon */}
+      <div className="flex items-center gap-2 shrink-0">
         <button
           onClick={handleFollowClick}
           className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -67,6 +67,18 @@ export const TopNavBar: React.FC = () => {
         >
           <Compass className="w-3.5 h-3.5" />
           <span>{followSignalActive ? 'Following Signal' : 'Follow My Signal'}</span>
+        </button>
+        <button
+          onClick={() => setActiveSection(activeSection === 'settings' ? 'world' : 'settings')}
+          aria-label="Settings"
+          title="Simulation & Graphics Settings"
+          className={`p-2 rounded-lg border transition-colors cursor-pointer ${
+            activeSection === 'settings'
+              ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white'
+              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Settings className="w-4 h-4" />
         </button>
       </div>
     </header>

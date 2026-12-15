@@ -1,16 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, EyeOff, Maximize2 } from 'lucide-react';
 import { CIRCUIT_SCHEMATICS } from '../engine/circuits';
-import { simulateDigitalChain } from '../engine/digital';
 import { computeSpectrum } from '../engine/fft';
-import { simulateSamplingAndPulse } from '../engine/sampling';
-import { DigitalModulationScheme } from '../engine/types';
 import {
   FOLLOW_SIGNAL_STAGES,
   selectActiveSimulationSnapshot,
   useCommStore,
 } from '../store/useCommStore';
-import { ConstellationCanvas } from './charts/ConstellationCanvas';
+import { FoundationsLabPanel } from './FoundationsLabPanel';
+import { VsbTvPanel } from './VsbTvPanel';
 import { SpectrumCanvas } from './charts/SpectrumCanvas';
 import { WaveformCanvas } from './charts/WaveformCanvas';
 
@@ -24,14 +22,12 @@ export const EngineeringDrawer: React.FC = () => {
     drawerHeightPx,
     setDrawerHeightPx,
     theme,
-    samplingConfig,
-    updateSamplingConfig,
-    updateTransmitter,
     zenMode,
     setZenMode,
     followStageIndex,
     setFollowStage,
     setInstrumentZoomType,
+    updateReceiver,
   } = state;
 
   const { tx, rx, link, session, waveforms } = selectActiveSimulationSnapshot(state);
@@ -41,7 +37,6 @@ export const EngineeringDrawer: React.FC = () => {
   const [selectedComponentId, setSelectedComponentId] = useState<string>(
     CIRCUIT_SCHEMATICS[0].components[0].id
   );
-  const [pulseView, setPulseView] = useState<'sampled' | 'pam' | 'pwm' | 'ppm'>('sampled');
 
   const msgSpectrum = useMemo(
     () => computeSpectrum(session.preview.conditioned, session.processingSampleRate),
@@ -50,27 +45,6 @@ export const EngineeringDrawer: React.FC = () => {
   const modSpectrum = useMemo(
     () => computeSpectrum(session.preview.modulated, session.processingSampleRate),
     [session.preview.modulated, session.processingSampleRate]
-  );
-
-  const samplingSim = useMemo(
-    () =>
-      simulateSamplingAndPulse({
-        signalFreqHz: samplingConfig.signalFreqHz,
-        sampleRateHz: samplingConfig.sampleRateHz,
-        quantizationBits: samplingConfig.quantizationBits,
-      }),
-    [samplingConfig]
-  );
-
-  const digitalSim = useMemo(
-    () =>
-      simulateDigitalChain({
-        scheme: tx.digitalModulation,
-        bitSequence: tx.bitSequence,
-        ebN0DB: Math.max(-2, Math.min(24, link.snrPreDB)),
-        bitRateKbps: tx.bitRateKbps,
-      }),
-    [tx.digitalModulation, tx.bitSequence, tx.bitRateKbps, link.snrPreDB]
   );
 
   const activeCircuit =
@@ -84,7 +58,7 @@ export const EngineeringDrawer: React.FC = () => {
     const startY = e.clientY;
     const startH = drawerHeightPx;
     const onMove = (ev: MouseEvent) => {
-      const next = Math.max(220, Math.min(520, startH + (startY - ev.clientY)));
+      const next = Math.max(220, Math.min(540, startH + (startY - ev.clientY)));
       setDrawerHeightPx(next);
     };
     const onUp = () => {
@@ -100,7 +74,7 @@ export const EngineeringDrawer: React.FC = () => {
       <div className="pointer-events-auto fixed bottom-4 left-1/2 -translate-x-1/2 z-30">
         <button
           onClick={() => setZenMode(false)}
-          className="px-4 py-2 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-sm text-xs font-semibold cursor-pointer"
+          className="px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm text-xs font-semibold cursor-pointer"
         >
           Show Simulation HUD (H)
         </button>
@@ -108,12 +82,20 @@ export const EngineeringDrawer: React.FC = () => {
     );
   }
 
+  const tabs = [
+    ['waveforms', 'Waveforms'],
+    ['spectrum', 'Spectrum'],
+    ['foundations', 'Foundations (Ch.1)'],
+    ['tv_pll', 'VSB TV & PLL'],
+    ['circuits', `Circuits (${CIRCUIT_SCHEMATICS.length})`],
+    ['equations', 'Link Budget'],
+  ] as const;
+
   return (
     <section
       aria-label="Engineering analysis drawer"
-      className="pointer-events-auto w-full max-w-[1160px] mx-auto rounded-t-2xl bg-white/95 dark:bg-slate-900/95 border border-b-0 border-slate-200 dark:border-slate-800 shadow-lg transition-transform duration-200"
+      className="pointer-events-auto w-full max-w-[1160px] mx-auto rounded-t-2xl bg-white dark:bg-slate-900 border border-b-0 border-slate-200 dark:border-slate-800 shadow-lg transition-transform duration-200"
     >
-      {/* Top Resize Grip when expanded */}
       {drawerExpanded && (
         <div
           onMouseDown={handleResizeDrag}
@@ -131,18 +113,15 @@ export const EngineeringDrawer: React.FC = () => {
             onClick={() => setDrawerExpanded(!drawerExpanded)}
             className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:text-sky-600 cursor-pointer whitespace-nowrap"
           >
-            {drawerExpanded ? (
-              <ChevronDown className="w-4 h-4" />
-            ) : (
-              <ChevronUp className="w-4 h-4" />
-            )}
+            {drawerExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
             <span>Engineering Analyzer</span>
           </button>
 
           <span className="hidden sm:inline text-xs text-slate-400">·</span>
           <div className="hidden sm:flex items-center gap-3 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 truncate">
             <span>
-              {tx.isDigital ? tx.digitalModulation : tx.modulation} @ {tx.carrierFreqMHz.toFixed(2)} MHz
+              {tx.modulation}
+              {tx.modulation === 'SSB' ? ` (${tx.ssbSideband})` : ''} @ {tx.carrierFreqMHz.toFixed(2)} MHz
             </span>
             <span>·</span>
             <span>Pr {link.rxPowerDBm.toFixed(1)} dBm</span>
@@ -156,16 +135,7 @@ export const EngineeringDrawer: React.FC = () => {
         <div className="flex items-center gap-2 shrink-0">
           {drawerExpanded && (
             <div className="hidden md:flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
-              {(
-                [
-                  ['waveforms', 'Waveforms'],
-                  ['spectrum', 'Spectrum'],
-                  ['sampling', 'Sampling & PCM'],
-                  ['digital', 'Digital'],
-                  ['circuits', 'Circuits (12)'],
-                  ['equations', 'Link Budget'],
-                ] as const
-              ).map(([id, label]) => (
+              {tabs.map(([id, label]) => (
                 <button
                   key={id}
                   onClick={() => setDrawerTab(id)}
@@ -209,16 +179,7 @@ export const EngineeringDrawer: React.FC = () => {
         >
           {/* Mobile tab selector */}
           <div className="flex md:hidden gap-1 mb-3 overflow-x-auto pb-1">
-            {(
-              [
-                ['waveforms', 'Waveforms'],
-                ['spectrum', 'Spectrum'],
-                ['sampling', 'Sampling & PCM'],
-                ['digital', 'Digital'],
-                ['circuits', 'Circuits'],
-                ['equations', 'Link Budget'],
-              ] as const
-            ).map(([id, label]) => (
+            {tabs.map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => setDrawerTab(id)}
@@ -254,7 +215,7 @@ export const EngineeringDrawer: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
                   <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Conditioned m[n], Recovered m̂[n] & Error e[n]
+                    Conditioned m[n], Recovered m̂[n] &amp; Error e[n]
                   </div>
                   <WaveformCanvas
                     xAxis={session.preview.timeAxisMs}
@@ -270,7 +231,7 @@ export const EngineeringDrawer: React.FC = () => {
                 </div>
                 <div>
                   <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Carrier c(t), Modulated s(t) & Envelope
+                    Carrier c(t), Modulated s(t) &amp; Envelope
                   </div>
                   <WaveformCanvas
                     xAxis={session.preview.timeAxisMs}
@@ -326,189 +287,75 @@ export const EngineeringDrawer: React.FC = () => {
             </div>
           )}
 
-          {drawerTab === 'sampling' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="space-y-3 text-xs">
-                <div className="font-semibold text-slate-800 dark:text-slate-100">
-                  Sampling, Aliasing & PCM Controls
-                </div>
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Input Signal Freq (fm)</span>
-                    <span className="font-mono">{samplingConfig.signalFreqHz} Hz</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={50}
-                    max={600}
-                    step={25}
-                    value={samplingConfig.signalFreqHz}
-                    onChange={(e) =>
-                      updateSamplingConfig({ signalFreqHz: Number(e.target.value) })
-                    }
-                    className="w-full accent-sky-600"
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Sampling Rate (fs)</span>
-                    <span className="font-mono">{samplingConfig.sampleRateHz} Hz</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={150}
-                    max={2000}
-                    step={50}
-                    value={samplingConfig.sampleRateHz}
-                    onChange={(e) =>
-                      updateSamplingConfig({ sampleRateHz: Number(e.target.value) })
-                    }
-                    className="w-full accent-sky-600"
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>PCM Quantization Bits (b)</span>
-                    <span className="font-mono">
-                      {samplingConfig.quantizationBits} bits ({Math.pow(2, samplingConfig.quantizationBits)} levels)
+          {drawerTab === 'foundations' && <FoundationsLabPanel />}
+
+          {drawerTab === 'tv_pll' && (
+            <div className="space-y-4">
+              <VsbTvPanel compact={false} />
+
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    Chapter 3 Angle Modulation &amp; Educational PLL Scope ({tx.modulation})
+                  </span>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <span className="text-slate-600 dark:text-slate-400">
+                      Enable PM PLL Phase Tracker on {rx.labelShort}
                     </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={2}
-                    max={10}
-                    step={1}
-                    value={samplingConfig.quantizationBits}
-                    onChange={(e) =>
-                      updateSamplingConfig({ quantizationBits: Number(e.target.value) })
-                    }
-                    className="w-full accent-sky-600"
-                  />
+                    <input
+                      type="checkbox"
+                      checked={rx.pmPllTrackingEnabled}
+                      onChange={(e) =>
+                        updateReceiver(rx.id, { pmPllTrackingEnabled: e.target.checked })
+                      }
+                      className="accent-sky-600"
+                    />
+                  </label>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1 font-mono text-[11px]">
-                  <div>Nyquist Rate: {samplingSim.nyquistRateHz} Hz</div>
-                  <div className={samplingSim.isAliased ? 'text-rose-600 font-semibold' : 'text-emerald-600 font-semibold'}>
-                    {samplingSim.isAliased
-                      ? `Aliasing Active! Alias = ${samplingSim.apparentAliasFreqHz} Hz`
-                      : 'Nyquist Satisfied (No Aliasing)'}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <div className="text-[11px] font-medium text-slate-500 mb-1">
+                      Instantaneous Frequency Deviation f_i(t) (Normalized)
+                    </div>
+                    <WaveformCanvas
+                      xAxis={session.preview.timeAxisMs}
+                      xUnit="ms"
+                      dark={dark}
+                      height={140}
+                      traces={[
+                        { label: 'Message m(t)', data: session.preview.conditioned, color: '#22c55e', dashed: true },
+                        {
+                          label: 'Δf_i(t) kHz/norm',
+                          data: session.preview.instFreqHz.map((f) => Math.max(-2, Math.min(2, f / 3000))),
+                          color: '#0284c7',
+                        },
+                      ]}
+                    />
                   </div>
                   <div>
-                    PCM SQNR: {samplingSim.measuredSqnrDB} dB (Theory {samplingSim.theoreticalSqnrDB} dB)
-                  </div>
-                  <div>Bit Rate Rb: {samplingSim.bitRateKbps} kbps</div>
-                </div>
-              </div>
-
-              <div className="lg:col-span-2 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold">
-                    {pulseView === 'sampled'
-                      ? 'Original vs Sampled & Sinc-Reconstructed Signal'
-                      : `${pulseView.toUpperCase()} Pulse Modulation`}
-                  </span>
-                  <div className="flex gap-1">
-                    {(['sampled', 'pam', 'pwm', 'ppm'] as const).map((pv) => (
-                      <button
-                        key={pv}
-                        onClick={() => setPulseView(pv)}
-                        className={`px-2 py-0.5 rounded text-[11px] font-semibold uppercase cursor-pointer ${
-                          pulseView === pv
-                            ? 'bg-sky-600 text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {pv}
-                      </button>
-                    ))}
+                    <div className="text-[11px] font-medium text-slate-500 mb-1">
+                      Instantaneous Phase θ(t) vs PLL Tracked Phase &amp; Error (rad)
+                    </div>
+                    <WaveformCanvas
+                      xAxis={session.preview.timeAxisMs}
+                      xUnit="ms"
+                      dark={dark}
+                      height={140}
+                      traces={[
+                        { label: 'θ(t)', data: session.preview.instPhaseRad, color: '#8b5cf6' },
+                        { label: 'PLL Track', data: session.preview.pllTrackedPhaseRad, color: '#10b981', dashed: true },
+                        { label: 'Phase Err', data: session.preview.pllPhaseErrorRad, color: '#f97316' },
+                      ]}
+                    />
                   </div>
                 </div>
-
-                {pulseView === 'sampled' ? (
-                  <WaveformCanvas
-                    xAxis={samplingSim.continuousTimeMs}
-                    xUnit="ms"
-                    dark={dark}
-                    height={190}
-                    traces={[
-                      { label: 'Original', data: samplingSim.continuousSignal, color: '#0284c7' },
-                      { label: 'Reconstructed', data: samplingSim.reconstructedSignal, color: '#f59e0b', dashed: true },
-                    ]}
-                    samplePoints={{
-                      x: samplingSim.sampleTimesMs,
-                      y: samplingSim.quantizedValues,
-                      color: '#10b981',
-                    }}
-                  />
-                ) : (
-                  <WaveformCanvas
-                    xAxis={samplingSim.continuousTimeMs}
-                    xUnit="ms"
-                    dark={dark}
-                    height={190}
-                    traces={[
-                      {
-                        label: pulseView.toUpperCase(),
-                        data:
-                          pulseView === 'pam'
-                            ? samplingSim.pamSignal
-                            : pulseView === 'pwm'
-                              ? samplingSim.pwmSignal
-                              : samplingSim.ppmSignal,
-                        color: '#0284c7',
-                      },
-                    ]}
-                  />
-                )}
-              </div>
-            </div>
-          )}
-
-          {drawerTab === 'digital' && (
-            <div className="flex flex-col md:flex-row gap-4 items-start">
-              <div className="space-y-2">
-                <div className="text-xs font-semibold">I/Q Constellation ({digitalSim.scheme})</div>
-                <ConstellationCanvas points={digitalSim.constellation} size={200} dark={dark} />
-              </div>
-              <div className="flex-1 w-full space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex gap-1">
-                    {(['ASK', 'FSK', 'BPSK', 'QPSK', 'QAM16'] as DigitalModulationScheme[]).map(
-                      (m) => (
-                        <button
-                          key={m}
-                          onClick={() => updateTransmitter(tx.id, { digitalModulation: m })}
-                          className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
-                            tx.digitalModulation === m
-                              ? 'bg-violet-600 text-white'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          {m === 'QAM16' ? '16-QAM' : m}
-                        </button>
-                      )
-                    )}
-                  </div>
-                  <div className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                    Eb/N0: {digitalSim.ebN0DB} dB · Measured BER: {digitalSim.measuredBer.toExponential(2)} · Theory BER: {digitalSim.theoreticalBer.toExponential(2)}
-                  </div>
-                </div>
-                <WaveformCanvas
-                  xAxis={digitalSim.timeAxisMs}
-                  xUnit="ms"
-                  dark={dark}
-                  height={165}
-                  traces={[
-                    { label: 'Modulated', data: digitalSim.modulated, color: '#8b5cf6' },
-                    { label: 'Received', data: digitalSim.received, color: '#0ea5e9', dashed: true },
-                  ]}
-                />
               </div>
             </div>
           )}
 
           {drawerTab === 'circuits' && (
             <div className="space-y-3">
-              {/* Clickable 10-Stage Signal Chain Navigator */}
               <div className="flex items-center gap-1 overflow-x-auto pb-1">
                 {FOLLOW_SIGNAL_STAGES.map((st, i) => (
                   <React.Fragment key={st.index}>
@@ -531,7 +378,9 @@ export const EngineeringDrawer: React.FC = () => {
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="space-y-1 max-h-48 overflow-y-auto thin-scroll pr-1">
-                  <div className="text-xs font-semibold mb-1">12 Communication Circuits</div>
+                  <div className="text-xs font-semibold mb-1">
+                    {CIRCUIT_SCHEMATICS.length} Analog Circuits (Ch. 1–4)
+                  </div>
                   {CIRCUIT_SCHEMATICS.map((c) => (
                     <button
                       key={c.id}
@@ -546,7 +395,9 @@ export const EngineeringDrawer: React.FC = () => {
                       }`}
                     >
                       <div>{c.title}</div>
-                      <div className="text-[10px] text-slate-500">{c.chainStage}</div>
+                      <div className="text-[10px] text-slate-500">
+                        Ch. {c.chapter} · {c.chainStage}
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -559,7 +410,8 @@ export const EngineeringDrawer: React.FC = () => {
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                    <strong>In:</strong> {activeCircuit.inputSignal} → <strong>Out:</strong> {activeCircuit.outputSignal}
+                    <strong>In:</strong> {activeCircuit.inputSignal} → <strong>Out:</strong>{' '}
+                    {activeCircuit.outputSignal}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {activeCircuit.components.map((comp, idx) => (
@@ -604,19 +456,29 @@ export const EngineeringDrawer: React.FC = () => {
                 <div className="font-sans font-semibold text-slate-900 dark:text-slate-100 mb-1">
                   Live Friis RF Link Budget ({tx.name} → {rx.labelShort})
                 </div>
-                <div>FSPL = 32.44 + 20·log10({tx.carrierFreqMHz}) + 20·log10({link.distanceKm}) = {link.fsplDB} dB</div>
-                <div>Pt = {link.txPowerDBm} dBm, Gt = {tx.antennaGainDBi} dBi, Gr = {rx.antennaGainDBi} dBi</div>
-                <div>Losses: Obstacles {link.obstacleLossDB} dB · Pointing {link.pointingLossDB} dB · Tuning {link.tuningLossDB} dB</div>
+                <div>
+                  FSPL = 32.44 + 20·log10({tx.carrierFreqMHz}) + 20·log10({link.distanceKm}) ={' '}
+                  {link.fsplDB} dB
+                </div>
+                <div>
+                  Pt = {link.txPowerDBm} dBm, Gt = {tx.antennaGainDBi} dBi, Gr = {rx.antennaGainDBi}{' '}
+                  dBi
+                </div>
+                <div>
+                  Losses: Obstacles {link.obstacleLossDB} dB · Pointing {link.pointingLossDB} dB ·
+                  Tuning {link.tuningLossDB} dB
+                </div>
                 <div className="font-semibold text-sky-700 dark:text-sky-300 pt-1">
-                  Pr = {link.rxPowerDBm} dBm · Output SNR = {session.comparison.outputSnrDB} dB · NMSE = {session.comparison.nmse}
+                  Pr = {link.rxPowerDBm} dBm · Output SNR = {session.comparison.outputSnrDB} dB ·
+                  NMSE = {session.comparison.nmse}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
-                  Mathematical Assumptions & Limitations
+                  Mathematical Assumptions &amp; Educational Scope
                 </div>
                 <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  1 world unit = 50 m (0.05 km). Friis FSPL assumes far-field free space (MF AM ground-wave is not modeled). Terrain blockage uses a simplified heuristic knife-edge diffraction loss. Audio DSP runs in complex baseband at 24 kHz with proportional MHz detuning and alias-free FM deviation mapping.
+                  1 world unit = 50 m (0.05 km). Friis FSPL models far-field propagation; terrain obstruction uses a simplified heuristic knife-edge loss. Complex baseband DSP runs at 24 kHz with educational 2nd-order PLL phase tracking for PM and 75 μs pre/de-emphasis for FM.
                 </p>
               </div>
             </div>

@@ -8,16 +8,16 @@ import { DISTRICT_CAMERA_PRESETS, useCommStore } from '../store/useCommStore';
 import { createValleyMaterials } from './materials';
 import {
   CharacterHandles,
-  createCellularTower,
+  createAmateurRadioStation,
+  createAnalogTvStudio,
   createEngineeringLabBuilding,
   createMiniCar,
   createNeighborhoodHouse,
-  createOrbitingSatellite,
   createPortableRadioProp,
   createRadioStationFacility,
   createReceiverXrayRig,
-  createSatelliteGroundStation,
   createSignalValleyTerrain,
+  createStreetLight,
   createToyCharacter,
   tagInteractiveObject,
 } from './models';
@@ -245,6 +245,9 @@ export const SignalValleyCanvas: React.FC = () => {
     });
     house2.group.position.set(10, groundHeightAt(10, -22), -22);
     tagInteractiveObject(house2.group, 'rx-home', 'Maple Street Home Receiver (RX)', 'rx');
+    if (house2.tvGroup) {
+      tagInteractiveObject(house2.tvGroup, 'rx-tv', 'Living Room Analog TV (VSB Receiver)', 'rx');
+    }
     scene.add(house2.group);
     interactives.push(house2.group);
 
@@ -315,27 +318,93 @@ export const SignalValleyCanvas: React.FC = () => {
     scene.add(ruralCabin.group);
     interactives.push(ruralCabin.group);
 
-    // E. Digital Communication District (-34, 28) & Mobile Phone User (-24, 24)
-    const cellTower = createCellularTower(mats);
-    cellTower.position.set(-34, groundHeightAt(-34, 28), 28);
+    // E. Amateur Radio HF Station (-34, 26) & Remote Amateur Operator (24, 34)
+    const amateurStation = createAmateurRadioStation(mats);
+    amateurStation.group.position.set(-34, groundHeightAt(-34, 26), 26);
     tagInteractiveObject(
-      cellTower,
-      'tx-cell',
-      'Digital District Cellular Tower (TX)',
+      amateurStation.group,
+      'tx-amateur',
+      'Amateur Radio HF Station (SSB TX)',
       'tx'
     );
-    scene.add(cellTower);
-    interactives.push(cellTower);
+    scene.add(amateurStation.group);
+    interactives.push(amateurStation.group);
 
-    const mobileListener = createToyCharacter({
-      shirtColor: 0x8b5cf6,
-      pantsColor: 0x334155,
-      hatColor: 0x0ea5e9,
-      holdingItem: 'phone',
+    const remoteAmateurGroup = new THREE.Group();
+    const remoteAmateurOp = createToyCharacter({
+      shirtColor: 0x0ea5e9,
+      pantsColor: 0x1e293b,
+      hatColor: 0x059669,
+      hasHeadphones: true,
+      holdingItem: 'radio',
       mats,
     });
-    mobileListener.group.position.set(-24, groundHeightAt(-24, 24), 24);
-    const mobileRing = new THREE.Mesh(
+    const remoteWhip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.04, 3.0, 8),
+      mats.brushedAlumMat
+    );
+    remoteWhip.position.set(0.75, 1.5, -0.35);
+    const amateurRxRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1.12, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.78,
+      })
+    );
+    amateurRxRing.rotation.x = -Math.PI / 2;
+    amateurRxRing.position.y = 0.06;
+    remoteAmateurGroup.add(remoteAmateurOp.group, remoteWhip, amateurRxRing);
+    remoteAmateurGroup.position.set(24, groundHeightAt(24, 34), 34);
+    tagInteractiveObject(
+      remoteAmateurGroup,
+      'rx-amateur',
+      'Remote Amateur Radio Operator (SSB RX — Movable)',
+      'rx'
+    );
+    scene.add(remoteAmateurGroup);
+    interactives.push(remoteAmateurGroup);
+
+    // F. Analog TV Broadcast Studio (32, 24)
+    const tvStudio = createAnalogTvStudio(mats);
+    tvStudio.group.position.set(32, groundHeightAt(32, 24), 24);
+    tagInteractiveObject(
+      tvStudio.group,
+      'tx-tv',
+      'Analog TV Broadcast Studio (VSB TX)',
+      'tx'
+    );
+    scene.add(tvStudio.group);
+    interactives.push(tvStudio.group);
+
+    // G. Two-Way Radio Handheld Pair (-14, 24) & (-6, 30)
+    const twowayTxChar = createToyCharacter({
+      shirtColor: 0xec4899,
+      pantsColor: 0x1e293b,
+      hatColor: 0x0f172a,
+      holdingItem: 'radio',
+      mats,
+    });
+    twowayTxChar.group.position.set(-14, groundHeightAt(-14, 24), 24);
+    twowayTxChar.group.rotation.y = 0.6;
+    tagInteractiveObject(
+      twowayTxChar.group,
+      'tx-twoway',
+      'Two-Way Transceiver A (FM/PM TX)',
+      'tx'
+    );
+    scene.add(twowayTxChar.group);
+    interactives.push(twowayTxChar.group);
+
+    const twowayRxChar = createToyCharacter({
+      shirtColor: 0x6366f1,
+      pantsColor: 0x334155,
+      hatColor: 0x0ea5e9,
+      holdingItem: 'radio',
+      mats,
+    });
+    const twowayRxRing = new THREE.Mesh(
       new THREE.RingGeometry(0.85, 1.05, 24),
       new THREE.MeshBasicMaterial({
         color: 0x10b981,
@@ -344,62 +413,21 @@ export const SignalValleyCanvas: React.FC = () => {
         opacity: 0.78,
       })
     );
-    mobileRing.rotation.x = -Math.PI / 2;
-    mobileRing.position.y = 0.06;
-    mobileListener.group.add(mobileRing);
+    twowayRxRing.rotation.x = -Math.PI / 2;
+    twowayRxRing.position.y = 0.06;
+    twowayRxChar.group.add(twowayRxRing);
+    twowayRxChar.group.position.set(-6, groundHeightAt(-6, 30), 30);
+    twowayRxChar.group.rotation.y = -2.2;
     tagInteractiveObject(
-      mobileListener.group,
-      'rx-mobile',
-      'Digital Mobile Handset (RX — Movable)',
+      twowayRxChar.group,
+      'rx-twoway',
+      'Two-Way Transceiver B (RX — Movable)',
       'rx'
     );
-    scene.add(mobileListener.group);
-    interactives.push(mobileListener.group);
+    scene.add(twowayRxChar.group);
+    interactives.push(twowayRxChar.group);
 
-    // F. Satellite Ground Station (34, 34), Relay Dish (20, 32), and Orbiting Satellite
-    const satStation = createSatelliteGroundStation(mats);
-    satStation.group.position.set(34, groundHeightAt(34, 34), 34);
-    satStation.dishPivot.rotation.y = -Math.PI * 0.75;
-    tagInteractiveObject(
-      satStation.group,
-      'tx-sat',
-      'Satellite Ground Uplink Dish (TX)',
-      'tx'
-    );
-    scene.add(satStation.group);
-    interactives.push(satStation.group);
-
-    const satRelayDish = createSatelliteGroundStation(mats);
-    satRelayDish.group.scale.setScalar(0.75);
-    satRelayDish.group.position.set(20, groundHeightAt(20, 32), 32);
-    tagInteractiveObject(
-      satRelayDish.group,
-      'rx-sat-dish',
-      'Telemetry Relay Dish (RX)',
-      'rx'
-    );
-    scene.add(satRelayDish.group);
-    interactives.push(satRelayDish.group);
-
-    const orbitSat = createOrbitingSatellite(mats);
-    orbitSat.position.set(26, 36, 32);
-    scene.add(orbitSat);
-
-    // Uplink & Downlink beams between ground station, satellite, and relay dish
-    const uplinkGeo = new THREE.CylinderGeometry(0.18, 0.55, 1, 12, 1, true);
-    const uplinkMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.25,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const uplinkBeam = new THREE.Mesh(uplinkGeo, uplinkMat);
-    const downlinkBeam = new THREE.Mesh(uplinkGeo, uplinkMat.clone());
-    (downlinkBeam.material as THREE.MeshBasicMaterial).color.setHex(0x10b981);
-    scene.add(uplinkBeam, downlinkBeam);
-
-    // G. Engineering Laboratory (-16, 6)
+    // H. Engineering Laboratory (-16, 6) with DSB-SC Exciter ('tx-lab-dsb')
     const engLab = createEngineeringLabBuilding(mats);
     engLab.group.position.set(-16, groundHeightAt(-16, 6), 6);
     tagInteractiveObject(
@@ -408,8 +436,29 @@ export const SignalValleyCanvas: React.FC = () => {
       'Engineering Laboratory (Instruments & Circuits)',
       'building'
     );
+    tagInteractiveObject(
+      engLab.dsbExciterGroup,
+      'tx-lab-dsb',
+      'Analog Lab DSB-SC Bench Exciter (TX)',
+      'tx'
+    );
     scene.add(engLab.group);
     interactives.push(engLab.group);
+
+    // Cozy Valley Streetlights along road curves
+    const streetLampCoords: [number, number, number][] = [
+      [-12, -12, 0.2],
+      [6, -13, 0.0],
+      [21, -7, -0.5],
+      [14, 24, 2.4],
+      [-20, 18, 1.2],
+    ];
+    for (const [lx, lz, rot] of streetLampCoords) {
+      const lamp = createStreetLight(mats);
+      lamp.position.set(lx, groundHeightAt(lx, lz), lz);
+      lamp.rotation.y = rot;
+      scene.add(lamp);
+    }
 
     // 6. Living Animated Toy Citizens (walkers, park listeners, neighborhood residents)
     interface AnimatedCitizen {
@@ -442,7 +491,6 @@ export const SignalValleyCanvas: React.FC = () => {
       { shirt: 0xa855f7, pants: 0x334155, mode: 'listen_radio', cx: -4.2, cz: 18.2, r: 0, spd: 0, phase: 2.8 },
       { shirt: 0xec4899, pants: 0x312e81, mode: 'idle_talk', cx: 3.5, cz: -16.5, r: 0, spd: 0, phase: 1.1 },
       { shirt: 0x06b6d4, pants: 0x1e293b, mode: 'idle_talk', cx: 4.8, cz: -16.2, r: 0, spd: 0, phase: 3.8 },
-      { shirt: 0x6366f1, pants: 0x334155, mode: 'walk_circle', cx: -28, cz: 25, r: 5.5, spd: 0.36, phase: 1.5, holding: 'phone' },
       { shirt: 0x84cc16, pants: 0x1f2937, mode: 'idle_talk', cx: -14.5, cz: 11, r: 0, spd: 0, phase: 2.0 },
     ];
 
@@ -478,10 +526,19 @@ export const SignalValleyCanvas: React.FC = () => {
       const nearStation = Math.hypot(tx + 26, tz + 18) < 9;
       const nearPlaza = Math.hypot(tx + 4, tz - 20) < 8.5;
       const nearLab = Math.hypot(tx + 16, tz - 6) < 7.5;
-      const nearCell = Math.hypot(tx + 34, tz - 28) < 7;
-      const nearSat = Math.hypot(tx - 34, tz - 34) < 7;
+      const nearAmateur = Math.hypot(tx + 34, tz - 26) < 7.5;
+      const nearTvStudio = Math.hypot(tx - 32, tz - 24) < 8.5;
+      const nearRemoteAmateur = Math.hypot(tx - 24, tz - 34) < 5;
       const nearHouses = Math.hypot(tx - 6, tz + 19) < 15;
-      if (nearStation || nearPlaza || nearLab || nearCell || nearSat || nearHouses) {
+      if (
+        nearStation ||
+        nearPlaza ||
+        nearLab ||
+        nearAmateur ||
+        nearTvStudio ||
+        nearRemoteAmateur ||
+        nearHouses
+      ) {
         continue;
       }
       treePositions.push({
@@ -570,24 +627,24 @@ export const SignalValleyCanvas: React.FC = () => {
     const waveRings: WaveRingEntry[] = [];
     const txWaveColors: Record<string, number> = {
       'tx-radio': 0x0ea5e9,
-      'tx-cell': 0x8b5cf6,
-      'tx-sat': 0xf59e0b,
+      'tx-lab-dsb': 0x10b981,
+      'tx-amateur': 0x8b5cf6,
+      'tx-tv': 0xf59e0b,
+      'tx-twoway': 0xec4899,
     };
 
-    for (const txId of ['tx-radio', 'tx-cell', 'tx-sat']) {
-      for (let r = 0; r < 4; r++) {
+    for (const txId of ['tx-radio', 'tx-lab-dsb', 'tx-amateur', 'tx-tv', 'tx-twoway']) {
+      for (let r = 0; r < 3; r++) {
         const mat = createWavefrontShellMaterial(txWaveColors[txId]);
         const mesh = new THREE.Mesh(waveShellGeo, mat);
         mesh.renderOrder = 2;
         scene.add(mesh);
-        waveRings.push({ mesh, mat, phaseOffset: r / 4, txId });
+        waveRings.push({ mesh, mat, phaseOffset: r / 3, txId });
       }
     }
 
-    const radPatternRadio = createRadiationPatternMesh(false);
-    const radPatternCell = createRadiationPatternMesh(false);
-    const radPatternSat = createRadiationPatternMesh(true);
-    scene.add(radPatternRadio, radPatternCell, radPatternSat);
+    const radPatternMesh = createRadiationPatternMesh(false);
+    scene.add(radPatternMesh);
 
     // Ground Coverage Heatmap Canvas Plane
     const heatmapCanvas = document.createElement('canvas');
@@ -837,8 +894,9 @@ export const SignalValleyCanvas: React.FC = () => {
     const resizeObs = new ResizeObserver(onResize);
     resizeObs.observe(container);
 
-    // Track last heatmap signature so we only recompute when Tx/env changes
+    // Track last heatmap & VSB signature so we only recompute when Tx/env changes
     let lastHeatmapSig = '';
+    let lastVsbResultRef: unknown = null;
     let carProgress = 0.25;
     let lastCarStoreSync = 0;
     let lastTheme: string = initialTheme;
@@ -938,7 +996,22 @@ export const SignalValleyCanvas: React.FC = () => {
         state.activeRoom === 'tx_room';
       radioFacility.cutawayWalls.visible = !isXray && !inStationRoom;
       house2.cutawayShell.visible = !isXray && state.activeRoom !== 'living_room';
-      engLab.cutawayWalls.visible = !isXray;
+      engLab.cutawayWalls.visible = !isXray && state.activeRoom !== 'eng_lab';
+      amateurStation.cutawayWalls.visible = !isXray && state.activeRoom !== 'amateur_station';
+      tvStudio.cutawayWalls.visible = !isXray && state.activeRoom !== 'tv_studio';
+
+      // Sync live VSB TV textures (Studio Source Monitor & Living Room Recovered TV)
+      if (state.vsbVideoResult !== lastVsbResultRef) {
+        lastVsbResultRef = state.vsbVideoResult;
+        if (house2.tvScreenTexture) {
+          const dst = house2.tvScreenTexture.image.data as Uint8Array;
+          dst.set(state.vsbVideoResult.recoveredRgba);
+          house2.tvScreenTexture.needsUpdate = true;
+        }
+        const stDst = tvStudio.studioMonitorTex.image.data as Uint8Array;
+        stDst.set(state.vsbVideoResult.sourceRgba);
+        tvStudio.studioMonitorTex.needsUpdate = true;
+      }
 
       // Animate Radio Presenter, Audio Engineer, ON AIR sign, VU Bars, and Interior Cable Pulses
       const radioTx = state.transmitters.find((t) => t.id === 'tx-radio');
@@ -1010,48 +1083,39 @@ export const SignalValleyCanvas: React.FC = () => {
           parkRx.position.z
         );
       }
-      const mobRx = state.receivers.find((r) => r.id === 'rx-mobile');
-      if (mobRx) {
-        mobileListener.group.position.set(
-          mobRx.position.x,
-          groundHeightAt(mobRx.position.x, mobRx.position.z),
-          mobRx.position.z
+      const amateurRx = state.receivers.find((r) => r.id === 'rx-amateur');
+      if (amateurRx) {
+        remoteAmateurGroup.position.set(
+          amateurRx.position.x,
+          groundHeightAt(amateurRx.position.x, amateurRx.position.z),
+          amateurRx.position.z
+        );
+      }
+      const twowayRx = state.receivers.find((r) => r.id === 'rx-twoway');
+      if (twowayRx) {
+        twowayRxChar.group.position.set(
+          twowayRx.position.x,
+          groundHeightAt(twowayRx.position.x, twowayRx.position.z),
+          twowayRx.position.z
         );
       }
 
-      // Animate Satellite & Dish
-      orbitSat.position.x = 26 + Math.cos(elapsed * 0.35) * 8;
-      orbitSat.position.z = 32 + Math.sin(elapsed * 0.35) * 8;
-      orbitSat.position.y = 36 + Math.sin(elapsed * 0.7) * 1.1;
-      orbitSat.lookAt(34, 3, 34);
-      satStation.dishPivot.lookAt(orbitSat.position);
-      satRelayDish.dishPivot.lookAt(orbitSat.position);
+      // Animate Amateur Station, TV Studio, Lab Engineer, & Two-Way Operators
+      const amateurTx = state.transmitters.find((t) => t.id === 'tx-amateur');
+      amateurStation.operator.headGroup.rotation.y = Math.sin(elapsed * 1.8) * 0.2;
+      (amateurStation.beaconMesh.material as THREE.MeshStandardMaterial).emissiveIntensity =
+        amateurTx?.enabled ? 0.6 + 0.9 * Math.abs(Math.sin(elapsed * 3.5)) : 0.05;
 
-      // Update Uplink/Downlink Beams
-      const satTx = state.transmitters.find((t) => t.id === 'tx-sat');
-      const beamsOn = state.signalViz.visible && Boolean(satTx?.enabled);
-      uplinkBeam.visible = beamsOn;
-      downlinkBeam.visible = beamsOn;
-      if (beamsOn) {
-        _v1.set(34, groundHeightAt(34, 34) + 3.2, 34);
-        _v2.copy(orbitSat.position);
-        const lenUp = _v1.distanceTo(_v2);
-        uplinkBeam.position.copy(_v1).lerp(_v2, 0.5);
-        uplinkBeam.scale.set(1, lenUp, 1);
-        uplinkBeam.quaternion.setFromUnitVectors(
-          new THREE.Vector3(0, 1, 0),
-          _v2.clone().sub(_v1).normalize()
-        );
+      const tvTx = state.transmitters.find((t) => t.id === 'tx-tv');
+      tvStudio.presenter.headGroup.rotation.y = Math.sin(elapsed * 2.0) * 0.18;
+      tvStudio.presenter.rightArm.rotation.x = -0.3 + Math.sin(elapsed * 3.4) * 0.16;
+      tvStudio.cameraOp.headGroup.rotation.x = Math.sin(elapsed * 1.4) * 0.08;
+      (tvStudio.beaconMesh.material as THREE.MeshStandardMaterial).emissiveIntensity =
+        tvTx?.enabled ? 0.7 + 1.1 * Math.max(0, Math.sin(elapsed * 4.2)) : 0.05;
 
-        _v1.set(20, groundHeightAt(20, 32) + 2.5, 32);
-        const lenDown = _v1.distanceTo(_v2);
-        downlinkBeam.position.copy(_v1).lerp(_v2, 0.5);
-        downlinkBeam.scale.set(1, lenDown, 1);
-        downlinkBeam.quaternion.setFromUnitVectors(
-          new THREE.Vector3(0, 1, 0),
-          _v2.clone().sub(_v1).normalize()
-        );
-      }
+      engLab.engineer.headGroup.rotation.y = Math.cos(elapsed * 1.5) * 0.22;
+      twowayTxChar.headGroup.rotation.y = Math.sin(elapsed * 2.2) * 0.16;
+      twowayRxChar.headGroup.rotation.y = -Math.sin(elapsed * 2.2) * 0.16;
 
       // Animate Citizens (walking, gesturing, talking)
       for (const c of citizens) {
@@ -1091,9 +1155,18 @@ export const SignalValleyCanvas: React.FC = () => {
         if (!active || !tx) continue;
 
         const phase = (elapsed * 0.32 * viz.speed + wr.phaseOffset) % 1;
-        const maxRadius = tx.id === 'tx-radio' ? 46 : tx.id === 'tx-cell' ? 30 : 22;
-        const r = 1.8 + phase * maxRadius;
-        const tipY = tx.position.y + tx.antennaHeightM * 0.36;
+        const maxRadius =
+          tx.id === 'tx-radio'
+            ? 44
+            : tx.id === 'tx-tv'
+              ? 38
+              : tx.id === 'tx-amateur'
+                ? 30
+                : tx.id === 'tx-lab-dsb'
+                  ? 18
+                  : 12;
+        const r = 1.6 + phase * maxRadius;
+        const tipY = tx.position.y + Math.min(18, tx.antennaHeightM * 0.36);
         wr.mesh.position.set(tx.position.x, tipY, tx.position.z);
         wr.mesh.scale.set(r, r * 0.45, r);
         wr.mat.uniforms.uTime.value = elapsed;
@@ -1101,28 +1174,21 @@ export const SignalValleyCanvas: React.FC = () => {
         wr.mat.uniforms.uIntensity.value = viz.intensity;
       }
 
-      // Update Radiation Pattern Lobe Meshes
+      // Update Radiation Pattern Lobe Mesh for active transmitter
       const activeTx =
         state.transmitters.find((t) => t.id === state.selectedTxId) ?? state.transmitters[0];
-      const showPat = viz.visible && viz.showRadiationPattern;
-
-      const updatePat = (mesh: THREE.Mesh, txId: string) => {
-        const tx = state.transmitters.find((t) => t.id === txId);
-        mesh.visible = showPat && Boolean(tx?.enabled) && activeTx.id === txId;
-        if (mesh.visible && tx) {
-          mesh.position.set(
-            tx.position.x,
-            tx.position.y + tx.antennaHeightM * 0.36,
-            tx.position.z
-          );
-          if (tx.directional) {
-            mesh.rotation.y = (-tx.azimuthDeg * Math.PI) / 180 + Math.PI / 2;
-          }
-        }
-      };
-      updatePat(radPatternRadio, 'tx-radio');
-      updatePat(radPatternCell, 'tx-cell');
-      updatePat(radPatternSat, 'tx-sat');
+      const showPat = viz.visible && viz.showRadiationPattern && Boolean(activeTx?.enabled);
+      radPatternMesh.visible = showPat;
+      if (showPat && activeTx) {
+        radPatternMesh.position.set(
+          activeTx.position.x,
+          activeTx.position.y + Math.min(18, activeTx.antennaHeightM * 0.36),
+          activeTx.position.z
+        );
+        radPatternMesh.rotation.y = activeTx.directional
+          ? (-activeTx.azimuthDeg * Math.PI) / 180 + Math.PI / 2
+          : elapsed * 0.2;
+      }
 
       // Update Coverage Heatmap only when toggled on and parameters change
       heatmapMesh.visible = viz.showCoverageHeatmap;
@@ -1151,18 +1217,24 @@ export const SignalValleyCanvas: React.FC = () => {
               ? 0xf97316
               : 0xef4444;
 
-      // Park ring
       if (parkRx) {
         const pLink = evaluateLinkBudget(activeTx, parkRx, state.channelEnv);
         (parkRadio.statusRing.material as THREE.MeshBasicMaterial).color.setHex(
           statusHex(pLink.status)
         );
       }
-      if (mobRx) {
-        const cellTx = state.transmitters.find((t) => t.id === 'tx-cell') ?? activeTx;
-        const mLink = evaluateLinkBudget(cellTx, mobRx, state.channelEnv);
-        (mobileRing.material as THREE.MeshBasicMaterial).color.setHex(
-          statusHex(mLink.status)
+      if (amateurRx) {
+        const amTx = state.transmitters.find((t) => t.id === 'tx-amateur') ?? activeTx;
+        const amLink = evaluateLinkBudget(amTx, amateurRx, state.channelEnv);
+        (amateurRxRing.material as THREE.MeshBasicMaterial).color.setHex(
+          statusHex(amLink.status)
+        );
+      }
+      if (twowayRx) {
+        const twTx = state.transmitters.find((t) => t.id === 'tx-twoway') ?? activeTx;
+        const twLink = evaluateLinkBudget(twTx, twowayRx, state.channelEnv);
+        (twowayRxRing.material as THREE.MeshBasicMaterial).color.setHex(
+          statusHex(twLink.status)
         );
       }
 
@@ -1299,6 +1371,8 @@ export const SignalValleyCanvas: React.FC = () => {
       mats.dispose();
       envTex.dispose();
       heatmapTex.dispose();
+      house2.tvScreenTexture?.dispose();
+      tvStudio.studioMonitorTex.dispose();
       waveShellGeo.dispose();
       waveRings.forEach((w) => w.mat.dispose());
       outPacketGeo.dispose();

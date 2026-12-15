@@ -1,3 +1,4 @@
+import { buildVsbComplexBaseband } from './dspPipeline';
 import { hilbertTransform } from './fft';
 import {
   AnalogModulationScheme,
@@ -6,10 +7,6 @@ import {
   WaveformBundle,
 } from './types';
 
-/**
- * Deterministic pseudo-random normal variate (Box-Muller with LCG seed)
- * so waveform graphs and tests remain reproducible while sounding realistic.
- */
 function createSeededNoiseGenerator(seed = 1337): () => number {
   let state = seed >>> 0;
   const nextUniform = () => {
@@ -23,9 +20,6 @@ function createSeededNoiseGenerator(seed = 1337): () => number {
   };
 }
 
-/**
- * Generates normalized baseband message signal m(t) in [-1, 1] * amplitude.
- */
 export function generateMessageSamples(
   source: MessageSourceType,
   freqHz: number,
@@ -46,7 +40,6 @@ export function generateMessageSamples(
         val = Math.sin(phase);
         break;
       case 'square': {
-        // Band-limited Fourier approximation (first 7 odd harmonics) for clean DSP behavior
         let s = 0;
         for (let k = 1; k <= 13; k += 2) {
           s += Math.sin(k * phase) / k;
@@ -71,7 +64,6 @@ export function generateMessageSamples(
           0.15 * Math.sin(3 * phase - 0.6);
         break;
       case 'voice_demo':
-        // Speech-like formant envelope + pitch harmonics
         val =
           0.5 * Math.sin(phase) +
           0.32 * Math.sin(2.1 * phase + 0.5) +
@@ -93,9 +85,6 @@ export function generateMessageSamples(
   return out;
 }
 
-/**
- * Simple zero-phase 1-pole bidirectional low-pass filter for envelope/product detection.
- */
 function lowPassFilter(signal: number[], cutoffNorm: number): number[] {
   const alpha = Math.min(0.98, Math.max(0.01, cutoffNorm));
   const fwd = new Array<number>(signal.length);
@@ -117,11 +106,8 @@ function removeDC(signal: number[]): number[] {
 }
 
 /**
- * Simulates the complete analog modulation -> AWGN channel -> demodulation chain.
- *
- * Uses a scaled visual carrier frequency `visualCarrierHz` so that time-domain
- * waveforms clearly show carrier cycles inside the message envelope without aliasing.
- * Physical RF frequencies (MHz) are handled identically in the link budget & spectrum center.
+ * Simulates the complete analog modulation -> AWGN channel -> demodulation chain
+ * across AM, DSB-SC, SSB (USB/LSB), VSB, FM, and PM.
  */
 export function simulateAnalogWaveformChain(
   tx: TransmitterConfig,
@@ -131,11 +117,8 @@ export function simulateAnalogWaveformChain(
   customMessageBuffer?: number[]
 ): WaveformBundle {
   const fm = Math.max(50, tx.messageFreqHz);
-  // Capture 3 full cycles of the fundamental message
   const durationSec = 3 / fm;
   const sampleRateHz = numSamples / durationSec;
-
-  // Visual carrier frequency chosen at ~16x message frequency (well below Nyquist = numSamples/6)
   const visualCarrierHz = fm * 16;
 
   const message = generateMessageSamples(
@@ -156,7 +139,6 @@ export function simulateAnalogWaveformChain(
   const scheme: AnalogModulationScheme = tx.modulation;
   const mu = tx.modulationIndex;
   const fmBeta = (tx.fmDeviationKHz * 1000) / fm;
-  // Scale visual FM deviation so cycles visibly compress/expand without aliasing
   const visualBeta = Math.min(5.0, Math.max(0.2, fmBeta * 0.45));
   const kp = tx.pmSensitivityRad;
 
@@ -164,9 +146,19 @@ export function simulateAnalogWaveformChain(
   if (scheme === 'SSB') {
     hilbertM = hilbertTransform(message);
   }
+  let vsbComplex: { txI: Float32Array; txQ: Float32Array } | null = null;
+  if (scheme === 'VSB') {
+    const vestige = Math.max(0.05, Math.min(0.5, tx.vsbVestigeRatio ?? 0.25));
+    vsbComplex = buildVsbComplexBaseband(
+      Float32Array.from(message),
+      sampleRateHz,
+      fm * vestige * 1.15
+    );
+  }
 
   let integralM = 0;
   const dt = 1 / sampleRateHz;
+  const ssbSign = tx.ssbSideband === 'LSB' ? 1 : -1;
 
   for (let i = 0; i < numSamples; i++) {
     const t = i * dt;
@@ -184,19 +176,22 @@ export function simulateAnalogWaveformChain(
     } else if (scheme === 'SSB') {
       const mh = hilbertM ? hilbertM[i] : 0;
       envelopeUpper[i] = Math.hypot(message[i], mh);
-      modulated[i] = message[i] * Math.cos(wcT) - mh * Math.sin(wcT);
+      modulated[i] = message[i] * Math.cos(wcT) + ssbSign * mh * Math.sin(wcT);
+    } else if (scheme === 'VSB' && vsbComplex) {
+      const iv = vsbComplex.txI[i];
+      const qv = vsbComplex.txQ[i];
+      envelopeUpper[i] = Math.hypot(iv, qv);
+      modulated[i] = iv * Math.cos(wcT) - qv * Math.sin(wcT);
     } else if (scheme === 'FM') {
       integralM += message[i] * fm * dt;
       envelopeUpper[i] = 1;
       modulated[i] = Math.cos(wcT + 2 * Math.PI * visualBeta * integralM);
     } else {
-      // PM
       envelopeUpper[i] = 1;
       modulated[i] = Math.cos(wcT + kp * message[i]);
     }
   }
 
-  // Add Additive White Gaussian Noise calibrated to pre-detection SNR
   const sigPower =
     modulated.reduce((acc, v) => acc + v * v, 0) / Math.max(1, numSamples);
   const snrLinear = Math.pow(10, Math.max(-12, Math.min(60, snrPreDB)) / 10);
@@ -208,25 +203,20 @@ export function simulateAnalogWaveformChain(
     received[i] = (tx.enabled ? modulated[i] : 0) + randNormal() * noiseStd;
   }
 
-  // Demodulation
   let demodulated = new Array<number>(numSamples).fill(0);
   if (tx.enabled) {
     if (scheme === 'AM' && amDetector === 'envelope') {
-      // Half-wave rectification + low-pass RC filter -> faithfully shows clipping/inversion when mu > 1!
       const rectified = received.map((v) => (v > 0 ? v : 0));
       const smoothed = lowPassFilter(rectified, 0.14);
       const dcRemoved = removeDC(smoothed);
       const scale = Math.PI / Math.max(0.05, mu);
       demodulated = dcRemoved.map((v) => v * scale);
-    } else if (scheme === 'AM' || scheme === 'DSB-SC' || scheme === 'SSB') {
-      // Coherent product detector: multiply by local carrier & LPF
+    } else if (scheme === 'AM' || scheme === 'DSB-SC' || scheme === 'SSB' || scheme === 'VSB') {
       const mixed = received.map((v, i) => 2 * v * Math.cos(2 * Math.PI * visualCarrierHz * i * dt));
       const filtered = lowPassFilter(mixed, 0.12);
-      demodulated = scheme === 'AM'
-        ? removeDC(filtered).map((v) => v / Math.max(0.05, mu))
-        : filtered;
+      demodulated =
+        scheme === 'AM' ? removeDC(filtered).map((v) => v / Math.max(0.05, mu)) : filtered;
     } else if (scheme === 'FM') {
-      // Quadrature I/Q FM discriminator (phase derivative of analytic baseband)
       const iComp = received.map((v, i) => v * Math.cos(2 * Math.PI * visualCarrierHz * i * dt));
       const qComp = received.map((v, i) => -v * Math.sin(2 * Math.PI * visualCarrierHz * i * dt));
       const iLP = lowPassFilter(iComp, 0.22);
@@ -243,7 +233,6 @@ export function simulateAnalogWaveformChain(
         Math.max(-1.6, Math.min(1.6, v * normScale))
       );
     } else {
-      // PM quadrature phase detector
       const iComp = received.map((v, i) => v * Math.cos(2 * Math.PI * visualCarrierHz * i * dt));
       const qComp = received.map((v, i) => -v * Math.sin(2 * Math.PI * visualCarrierHz * i * dt));
       const iLP = lowPassFilter(iComp, 0.2);
@@ -256,12 +245,15 @@ export function simulateAnalogWaveformChain(
   const modulationIndexEffective =
     scheme === 'AM' ? mu * peakM : scheme === 'FM' ? fmBeta : kp * peakM;
 
+  const vestige = Math.max(0.05, Math.min(0.5, tx.vsbVestigeRatio ?? 0.25));
   const carsonBandwidthKHz =
     scheme === 'FM'
       ? Number((2 * (tx.fmDeviationKHz + fm / 1000)).toFixed(2))
       : scheme === 'SSB'
         ? Number((fm / 1000).toFixed(2))
-        : Number(((2 * fm) / 1000).toFixed(2));
+        : scheme === 'VSB'
+          ? Number(((fm / 1000) * (1 + vestige)).toFixed(2))
+          : Number(((2 * fm) / 1000).toFixed(2));
 
   return {
     timeAxisMs,

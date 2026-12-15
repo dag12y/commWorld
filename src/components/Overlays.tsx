@@ -1,16 +1,29 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Compass, Play, X } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  Compass,
+  Play,
+  SlidersHorizontal,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { commAudioEngine } from '../audio/CommAudioEngine';
 import { GUIDED_EXPERIMENTS } from '../engine/experiments';
-import { simulateSamplingAndPulse } from '../engine/sampling';
-import { simulateDigitalChain } from '../engine/digital';
 import { computeSpectrum } from '../engine/fft';
+import { ComparisonFairMode, runAnalogSystemComparison } from '../engine/foundations';
+import { AnalogModulationScheme } from '../engine/types';
 import {
   selectActiveSimulationSnapshot,
   useCommStore,
 } from '../store/useCommStore';
-import { WaveformCanvas } from './charts/WaveformCanvas';
+import { FoundationsLabPanel } from './FoundationsLabPanel';
+import { VsbTvPanel } from './VsbTvPanel';
 import { SpectrumCanvas } from './charts/SpectrumCanvas';
-import { ConstellationCanvas } from './charts/ConstellationCanvas';
+import { WaveformCanvas } from './charts/WaveformCanvas';
+
+const ANALOG_SCHEMES: AnalogModulationScheme[] = ['AM', 'DSB-SC', 'SSB', 'VSB', 'FM', 'PM'];
 
 export const SectionModalHost: React.FC = () => {
   const state = useCommStore();
@@ -29,11 +42,23 @@ export const SectionModalHost: React.FC = () => {
     setGraphicsQuality,
     signalViz,
     updateSignalViz,
-    samplingConfig,
-    updateSamplingConfig,
+    compareConfig,
+    updateCompareConfig,
+    selectedChapterFilter,
+    setSelectedChapterFilter,
+    selectObject,
+    focusDistrict,
+    enterRoom,
+    setDrawerTab,
+    conditionerConfig,
+    channelEnv,
+    rxDspConfig,
+    audioSource,
+    noiseSeed,
   } = state;
 
   const [selectedAnswer, setSelectedAnswer] = useState<Record<string, number>>({});
+  const [chapterFilterAll, setChapterFilterAll] = useState(true);
 
   const { tx, rx, link, session, waveforms } = selectActiveSimulationSnapshot(state);
   const dark = theme === 'dark';
@@ -42,53 +67,87 @@ export const SectionModalHost: React.FC = () => {
     () => computeSpectrum(session.preview.modulated, session.processingSampleRate),
     [session.preview.modulated, session.processingSampleRate]
   );
-  const samplingSim = useMemo(
-    () =>
-      simulateSamplingAndPulse({
-        signalFreqHz: samplingConfig.signalFreqHz,
-        sampleRateHz: samplingConfig.sampleRateHz,
-        quantizationBits: samplingConfig.quantizationBits,
-      }),
-    [samplingConfig]
-  );
-  const digitalSim = useMemo(
-    () =>
-      simulateDigitalChain({
-        scheme: tx.digitalModulation,
-        bitSequence: tx.bitSequence,
-        ebN0DB: Math.max(-2, Math.min(24, link.snrPreDB)),
-        bitRateKbps: tx.bitRateKbps,
-      }),
-    [tx.digitalModulation, tx.bitSequence, tx.bitRateKbps, link.snrPreDB]
-  );
+
+  const compareResult = useMemo(() => {
+    if (activeSection !== 'compare') return null;
+    return runAnalogSystemComparison({
+      schemeA: compareConfig.schemeA,
+      schemeB: compareConfig.schemeB,
+      fairMode: compareConfig.fairMode,
+      source: audioSource,
+      conditioner: conditionerConfig,
+      baseTx: tx,
+      baseRx: rx,
+      env: channelEnv,
+      rxDsp: rxDspConfig,
+      noiseSeed,
+    });
+  }, [
+    activeSection,
+    compareConfig,
+    audioSource,
+    conditionerConfig,
+    tx,
+    rx,
+    channelEnv,
+    rxDspConfig,
+    noiseSeed,
+  ]);
 
   if (activeSection === 'world') return null;
+
+  const visibleExperiments = chapterFilterAll
+    ? GUIDED_EXPERIMENTS
+    : GUIDED_EXPERIMENTS.filter((e) => e.chapter === selectedChapterFilter);
 
   const activeExp =
     GUIDED_EXPERIMENTS.find((e) => e.id === activeExperimentId) ?? GUIDED_EXPERIMENTS[0];
   const chosenOpt = selectedAnswer[activeExp.id];
 
+  const handleBlockJump = (block: 'source' | 'tx' | 'channel' | 'rx' | 'dest') => {
+    setActiveSection('world');
+    if (block === 'source') {
+      selectObject('tx-radio');
+      enterRoom('studio_booth');
+    } else if (block === 'tx') {
+      selectObject('tx-radio');
+      enterRoom('tx_room');
+    } else if (block === 'channel') {
+      focusDistrict('mountain');
+    } else if (block === 'rx') {
+      selectObject('rx-park');
+      focusDistrict('park');
+    } else {
+      selectObject('rx-home');
+      enterRoom('living_room');
+    }
+  };
+
   return (
-    <div className="fixed inset-0 top-13 z-40 flex items-center justify-center bg-slate-950/55 p-4 md:p-8">
+    <div className="fixed inset-0 top-13 z-40 flex items-center justify-center bg-slate-950/60 p-4 md:p-8">
       <div className="w-full max-w-5xl max-h-[86vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white">
-              {activeSection === 'experiments' && 'Guided University Experiments'}
+              {activeSection === 'chapters' &&
+                'ECEG-3174 · Analog Communication Systems (Chapters 1–4)'}
+              {activeSection === 'experiments' && 'Guided Course Experiments (Chapters 1–4)'}
+              {activeSection === 'compare' && 'Chapter 4 · Fair System A/B Comparison'}
               {activeSection === 'lab' && 'Signal Valley Engineering Laboratory'}
-              {activeSection === 'guide' && 'Communication Systems Learning Guide'}
               {activeSection === 'settings' && 'Simulation & Graphics Settings'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
+              {activeSection === 'chapters' &&
+                'Click any block or chapter station to jump straight into Signal Valley 3D or an interactive bench'}
               {activeSection === 'experiments' &&
                 `${completedExperiments.length} of ${GUIDED_EXPERIMENTS.length} experiments completed · Connected to live SignalSession`}
+              {activeSection === 'compare' &&
+                `Identical source (${audioSource.label}), distance (${link.distanceKm.toFixed(2)} km), and AWGN noise`}
               {activeSection === 'lab' &&
                 `Live Virtual Bench · Connected to ${tx.name} → ${rx.name}`}
-              {activeSection === 'guide' &&
-                'Progressive reference from voice capture to modulation, selectivity, and digital constellations'}
               {activeSection === 'settings' &&
-                'Appearance, rendering quality, and propagation visualization controls'}
+                'Appearance, rendering quality, and electromagnetic wave visualization'}
             </p>
           </div>
           <button
@@ -101,133 +160,508 @@ export const SectionModalHost: React.FC = () => {
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto thin-scroll p-6">
-          {activeSection === 'experiments' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {/* Experiment List */}
-              <div className="space-y-1.5">
-                {GUIDED_EXPERIMENTS.map((exp) => {
-                  const done = completedExperiments.includes(exp.id);
-                  const active = exp.id === activeExp.id;
-                  return (
+          {activeSection === 'chapters' && (
+            <div className="space-y-6 text-xs">
+              {/* Chapter 1 Interactive 5-Block Diagram */}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-display font-bold text-slate-900 dark:text-white">
+                    Chapter 1 · Interactive Communication System Model (Click to Fly to 3D Stage)
+                  </span>
+                  <button
+                    onClick={() => {
+                      setActiveSection('world');
+                      startFollowSignal();
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 text-white font-semibold cursor-pointer"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>Launch 10-Stage Guided Tour</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {(
+                    [
+                      ['source', '1. Info Source', 'Studio Booth Mic / Frame'],
+                      ['tx', '2. Transmitter', 'Modulator & RF PA'],
+                      ['channel', '3. Channel', 'FSPL, Obstacles & AWGN'],
+                      ['rx', '4. Receiver', 'Tuner, BPF & Detector'],
+                      ['dest', '5. Destination', 'Home Speaker / TV CRT'],
+                    ] as const
+                  ).map(([id, title, sub]) => (
                     <button
-                      key={exp.id}
-                      onClick={() => setActiveExperiment(exp.id)}
-                      className={`w-full text-left px-3 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 cursor-pointer ${
-                        active
-                          ? 'bg-sky-50 dark:bg-sky-950/60 border-sky-300 dark:border-sky-800 font-semibold text-sky-900 dark:text-sky-100'
-                          : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-300'
-                      }`}
+                      key={id}
+                      onClick={() => handleBlockJump(id)}
+                      className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-sky-500 text-left space-y-1 cursor-pointer transition-colors"
                     >
-                      <span className="truncate">
-                        {String(exp.number).padStart(2, '0')}. {exp.title}
-                      </span>
-                      {done && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
+                      <div className="font-semibold text-sky-700 dark:text-sky-400 flex items-center justify-between">
+                        <span>{title}</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </div>
+                      <div className="text-[11px] text-slate-500">{sub}</div>
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
 
-              {/* Active Experiment Detail */}
-              <div className="md:col-span-2 space-y-4 text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-base font-display font-bold">
-                    {activeExp.number}. {activeExp.title}
-                  </h3>
-                  <div className="flex items-center gap-2">
-                    {(activeExp.number === 1 || activeExp.number === 10) && (
-                      <button
-                        onClick={() => {
-                          applyExperimentPreset(activeExp.id);
-                          startFollowSignal();
-                        }}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        <Compass className="w-3.5 h-3.5" />
-                        <span>Follow My Signal</span>
-                      </button>
-                    )}
+              {/* Chapters 1-4 Syllabus Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-display font-bold">
+                      Chapter 1 · Signals, Spectra &amp; Random Processes
+                    </h3>
+                    <span className="font-mono text-[11px] text-slate-500">Engineering Lab</span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Fourier signal synthesis, time vs. frequency domains, ensemble realizations, autocorrelation R_x(τ), PSD S_x(f), and Gaussian vs. White noise distinctions.
+                  </p>
+                  <div className="flex gap-2">
                     <button
-                      onClick={() => applyExperimentPreset(activeExp.id)}
-                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
+                      onClick={() => {
+                        setActiveSection('world');
+                        setDrawerTab('foundations');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold cursor-pointer"
                     >
-                      <Play className="w-3.5 h-3.5" />
-                      <span>Load in 3D World</span>
+                      Open Foundations Lab
+                    </button>
+                    <button
+                      onClick={() => {
+                        setActiveSection('world');
+                        enterRoom('eng_lab');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                    >
+                      Enter 3D Lab
                     </button>
                   </div>
                 </div>
 
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                    Learning Objectives
-                  </h4>
-                  <ul className="list-disc pl-5 text-xs space-y-1 text-slate-700 dark:text-slate-300">
-                    {activeExp.objectives.map((o) => (
-                      <li key={o}>{o}</li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-                  <div className="font-semibold">Background Theory</div>
-                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {activeExp.theory}
-                  </p>
-                  <div className="font-mono bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-800">
-                    {activeExp.equation}
-                  </div>
-                </div>
-
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                    Procedure & Live Measurements
-                  </h4>
-                  <ol className="list-decimal pl-5 text-xs space-y-1 text-slate-700 dark:text-slate-300">
-                    {activeExp.steps.map((s) => (
-                      <li key={s}>{s}</li>
-                    ))}
-                  </ol>
-                  <div className="mt-2 p-2.5 rounded-lg bg-sky-50/60 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900 font-mono text-[11px] flex flex-wrap gap-4">
-                    <span>Mode: {tx.isDigital ? tx.digitalModulation : tx.modulation}</span>
-                    <span>Pr: {link.rxPowerDBm} dBm</span>
-                    <span>Out-SNR: {session.comparison.outputSnrDB} dB</span>
-                    <span>RMS Err: {session.comparison.rmsError}</span>
-                    <span>Corr: {session.comparison.correlation}</span>
-                  </div>
-                </div>
-
-                {/* Verification Question */}
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
-                  <div className="text-xs font-semibold">{activeExp.question}</div>
-                  <div className="space-y-1.5">
-                    {activeExp.options.map((opt, idx) => {
-                      const picked = chosenOpt === idx;
-                      const isCorrect = idx === activeExp.correctOptionIndex;
-                      return (
-                        <button
-                          key={opt}
-                          onClick={() => {
-                            setSelectedAnswer((prev) => ({ ...prev, [activeExp.id]: idx }));
-                            if (isCorrect) markExperimentCompleted(activeExp.id);
-                          }}
-                          className={`w-full text-left px-3 py-2 rounded-lg border text-xs cursor-pointer ${
-                            picked
-                              ? isCorrect
-                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-400 text-emerald-900 dark:text-emerald-100 font-semibold'
-                                : 'bg-rose-50 dark:bg-rose-950/50 border-rose-400 text-rose-900 dark:text-rose-100'
-                              : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-display font-bold">
+                      Chapter 2 · Amplitude Modulation (AM, DSB-SC, SSB, VSB)
+                    </h3>
+                    <span className="font-mono text-[11px] text-slate-500">Stations &amp; TV</span>
                   </div>
-                  {chosenOpt !== undefined && (
-                    <p className="text-xs text-slate-600 dark:text-slate-300 pt-1">
-                      <strong>Conclusion:</strong> {activeExp.conclusion}
-                    </p>
-                  )}
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Carrier efficiency η, overmodulation envelope distortion, RC diagonal clipping, synchronous quadrature null, USB/LSB fine-tuning pitch shift, and VSB analog TV picture recovery.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={() => {
+                        setActiveSection('world');
+                        selectObject('tx-amateur');
+                        enterRoom('amateur_station');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold cursor-pointer"
+                    >
+                      Amateur SSB Shack
+                    </button>
+                    <button
+                      onClick={() => {
+                        setActiveSection('world');
+                        setDrawerTab('tv_pll');
+                        enterRoom('tv_studio');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                    >
+                      VSB TV Studio
+                    </button>
+                  </div>
                 </div>
+
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-display font-bold">
+                      Chapter 3 · Angle Modulation (FM &amp; PM)
+                    </h3>
+                    <span className="font-mono text-[11px] text-slate-500">FM &amp; Two-Way</span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Frequency deviation Δf, modulation index β, Carson’s rule bandwidth, pre-emphasis / de-emphasis (75 μs), PM sensitivity kp, and educational PLL phase tracking.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => {
+                        setActiveSection('world');
+                        selectObject('tx-twoway');
+                        focusDistrict('twoway_zone');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold cursor-pointer"
+                    >
+                      Two-Way Zone (PM)
+                    </button>
+                    <button
+                      onClick={() => {
+                        setActiveSection('world');
+                        setDrawerTab('tv_pll');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                    >
+                      Open PLL Scope
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-display font-bold">
+                      Chapter 4 · Noise Effects &amp; Analog System Trade-offs
+                    </h3>
+                    <span className="font-mono text-[11px] text-slate-500">Compare Systems</span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Input vs. post-detection SNR across AM, DSB-SC, SSB, VSB, FM, and PM, FM capture/noise-quieting trade-offs against bandwidth, and terrain/distance coverage limits.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setActiveSection('compare')}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold cursor-pointer"
+                    >
+                      Open Fair A/B Comparison
+                    </button>
+                    <button
+                      onClick={() => {
+                        setChapterFilterAll(false);
+                        setSelectedChapterFilter(4);
+                        setActiveSection('experiments');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                    >
+                      Ch. 4 Experiments
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeSection === 'experiments' && (
+            <div className="space-y-4">
+              {/* Chapter Filter Bar */}
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <button
+                  onClick={() => setChapterFilterAll(true)}
+                  className={`px-3 py-1 rounded-lg font-semibold border cursor-pointer ${
+                    chapterFilterAll
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  All Chapters ({GUIDED_EXPERIMENTS.length})
+                </button>
+                {([1, 2, 3, 4] as const).map((ch) => (
+                  <button
+                    key={ch}
+                    onClick={() => {
+                      setChapterFilterAll(false);
+                      setSelectedChapterFilter(ch);
+                    }}
+                    className={`px-3 py-1 rounded-lg font-semibold border cursor-pointer ${
+                      !chapterFilterAll && selectedChapterFilter === ch
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Chapter {ch}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="space-y-1.5">
+                  {visibleExperiments.map((exp) => {
+                    const done = completedExperiments.includes(exp.id);
+                    const active = exp.id === activeExp.id;
+                    return (
+                      <button
+                        key={exp.id}
+                        onClick={() => setActiveExperiment(exp.id)}
+                        className={`w-full text-left px-3 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                          active
+                            ? 'bg-sky-50 dark:bg-sky-950/60 border-sky-300 dark:border-sky-800 font-semibold text-sky-900 dark:text-sky-100'
+                            : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <span className="truncate">
+                          <span className="font-mono text-[10px] text-slate-400 mr-1.5">
+                            Ch.{exp.chapter}
+                          </span>
+                          {String(exp.number).padStart(2, '0')}. {exp.title}
+                        </span>
+                        {done && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Active Experiment Detail */}
+                <div className="md:col-span-2 space-y-4 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-mono text-sky-600 dark:text-sky-400 font-semibold">
+                        Chapter {activeExp.chapter}
+                      </div>
+                      <h3 className="text-base font-display font-bold">
+                        {activeExp.number}. {activeExp.title}
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {activeExp.number === 1 && (
+                        <button
+                          onClick={() => {
+                            applyExperimentPreset(activeExp.id);
+                            startFollowSignal();
+                          }}
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          <Compass className="w-3.5 h-3.5" />
+                          <span>Follow My Signal</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => applyExperimentPreset(activeExp.id)}
+                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Load in 3D World</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                      Learning Objectives
+                    </h4>
+                    <ul className="list-disc pl-5 text-xs space-y-1 text-slate-700 dark:text-slate-300">
+                      {activeExp.objectives.map((o) => (
+                        <li key={o}>{o}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                    <div className="font-semibold">Background Theory</div>
+                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {activeExp.theory}
+                    </p>
+                    <div className="font-mono bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-800">
+                      {activeExp.equation}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                      Procedure &amp; Live Measurements
+                    </h4>
+                    <ol className="list-decimal pl-5 text-xs space-y-1 text-slate-700 dark:text-slate-300">
+                      {activeExp.steps.map((s) => (
+                        <li key={s}>{s}</li>
+                      ))}
+                    </ol>
+                    <div className="mt-2 p-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900 font-mono text-[11px] flex flex-wrap gap-4">
+                      <span>Mode: {tx.modulation}</span>
+                      <span>Pr: {link.rxPowerDBm} dBm</span>
+                      <span>Out-SNR: {session.comparison.outputSnrDB} dB</span>
+                      <span>RMS Err: {session.comparison.rmsError}</span>
+                      <span>Corr: {session.comparison.correlation}</span>
+                    </div>
+                  </div>
+
+                  {/* Verification Question */}
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <div className="text-xs font-semibold">{activeExp.question}</div>
+                    <div className="space-y-1.5">
+                      {activeExp.options.map((opt, idx) => {
+                        const picked = chosenOpt === idx;
+                        const isCorrect = idx === activeExp.correctOptionIndex;
+                        return (
+                          <button
+                            key={opt}
+                            onClick={() => {
+                              setSelectedAnswer((prev) => ({ ...prev, [activeExp.id]: idx }));
+                              if (isCorrect) markExperimentCompleted(activeExp.id);
+                            }}
+                            className={`w-full text-left px-3 py-2 rounded-lg border text-xs cursor-pointer ${
+                              picked
+                                ? isCorrect
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-400 text-emerald-900 dark:text-emerald-100 font-semibold'
+                                  : 'bg-rose-50 dark:bg-rose-950/50 border-rose-400 text-rose-900 dark:text-rose-100'
+                                : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {chosenOpt !== undefined && (
+                      <p className="text-xs text-slate-600 dark:text-slate-300 pt-1">
+                        <strong>Conclusion:</strong> {activeExp.conclusion}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeSection === 'compare' && compareResult && (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <label className="space-y-1">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">System A</span>
+                  <select
+                    value={compareConfig.schemeA}
+                    onChange={(e) =>
+                      updateCompareConfig({ schemeA: e.target.value as AnalogModulationScheme })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                  >
+                    {ANALOG_SCHEMES.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">System B</span>
+                  <select
+                    value={compareConfig.schemeB}
+                    onChange={(e) =>
+                      updateCompareConfig({ schemeB: e.target.value as AnalogModulationScheme })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                  >
+                    {ANALOG_SCHEMES.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Fairness Baseline</span>
+                  </span>
+                  <select
+                    value={compareConfig.fairMode}
+                    onChange={(e) =>
+                      updateCompareConfig({ fairMode: e.target.value as ComparisonFairMode })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    <option value="equal_tx_power">Equal Transmitted Power (Pt = {tx.powerWatts} W)</option>
+                    <option value="equal_input_snr">Equal Pre-Detection Input SNR</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {(
+                  [
+                    ['A', compareResult.sideA, '#0284c7'],
+                    ['B', compareResult.sideB, '#10b981'],
+                  ] as const
+                ).map(([tag, side, color]) => (
+                  <div
+                    key={tag}
+                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-sm"
+                          style={{ backgroundColor: color }}
+                        />
+                        <h3 className="text-sm font-display font-bold">
+                          System {tag}: {side.scheme}
+                        </h3>
+                      </div>
+                      <button
+                        onClick={() => {
+                          commAudioEngine.setVolume(rx.volume, false);
+                          commAudioEngine.playBuffer(
+                            side.session.reconstructedAudio,
+                            side.session.processingSampleRate,
+                            0,
+                            false
+                          );
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white font-semibold cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Play {side.scheme}</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
+                      <div className="p-2 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                        <div className="text-slate-500">Bandwidth</div>
+                        <div className="font-semibold">{side.occupiedBandwidthKHz} kHz</div>
+                      </div>
+                      <div className="p-2 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                        <div className="text-slate-500">Power Eff. η</div>
+                        <div className="font-semibold">{side.powerEfficiencyPct}%</div>
+                      </div>
+                      <div className="p-2 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                        <div className="text-slate-500">Pre-SNR</div>
+                        <div className="font-semibold">{side.snrPreDB.toFixed(1)} dB</div>
+                      </div>
+                      <div className="p-2 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                        <div className="text-slate-500">Output SNR</div>
+                        <div className="font-semibold text-sky-600 dark:text-sky-400">
+                          {side.outputSnrDB.toFixed(1)} dB
+                        </div>
+                      </div>
+                      <div className="p-2 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                        <div className="text-slate-500">RMS Error</div>
+                        <div className="font-semibold">{side.rmsError.toFixed(3)}</div>
+                      </div>
+                      <div className="p-2 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                        <div className="text-slate-500">Correlation</div>
+                        <div className="font-semibold">{side.correlation.toFixed(2)}</div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="font-semibold">
+                  Recovered Audio Overlay ({compareResult.sideA.scheme} vs {compareResult.sideB.scheme})
+                </div>
+                <WaveformCanvas
+                  xAxis={compareResult.sideA.session.preview.timeAxisMs}
+                  xUnit="ms"
+                  dark={dark}
+                  height={175}
+                  traces={[
+                    {
+                      label: 'Original m[n]',
+                      data: compareResult.sideA.session.preview.conditioned,
+                      color: '#64748b',
+                      dashed: true,
+                    },
+                    {
+                      label: `A (${compareResult.sideA.scheme})`,
+                      data: compareResult.sideA.session.preview.reconstructed,
+                      color: '#0284c7',
+                    },
+                    {
+                      label: `B (${compareResult.sideB.scheme})`,
+                      data: compareResult.sideB.session.preview.reconstructed,
+                      color: '#10b981',
+                    },
+                  ]}
+                />
               </div>
             </div>
           )}
@@ -266,114 +700,12 @@ export const SectionModalHost: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between text-xs font-semibold">
-                    <span>Sampling & PCM Quantization Bench</span>
-                    <span className="font-mono">
-                      fs={samplingConfig.sampleRateHz} Hz · {samplingConfig.quantizationBits}-bit
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-xs">
-                    <label>
-                      <span className="text-slate-500">fm (Hz)</span>
-                      <input
-                        type="number"
-                        min={50}
-                        max={800}
-                        value={samplingConfig.signalFreqHz}
-                        onChange={(e) =>
-                          updateSamplingConfig({ signalFreqHz: Number(e.target.value) || 200 })
-                        }
-                        className="mt-1 w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
-                      />
-                    </label>
-                    <label>
-                      <span className="text-slate-500">fs (Hz)</span>
-                      <input
-                        type="number"
-                        min={100}
-                        max={3000}
-                        value={samplingConfig.sampleRateHz}
-                        onChange={(e) =>
-                          updateSamplingConfig({ sampleRateHz: Number(e.target.value) || 1000 })
-                        }
-                        className="mt-1 w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
-                      />
-                    </label>
-                    <label>
-                      <span className="text-slate-500">Bits</span>
-                      <input
-                        type="number"
-                        min={2}
-                        max={12}
-                        value={samplingConfig.quantizationBits}
-                        onChange={(e) =>
-                          updateSamplingConfig({ quantizationBits: Number(e.target.value) || 6 })
-                        }
-                        className="mt-1 w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
-                      />
-                    </label>
-                  </div>
-                  <WaveformCanvas
-                    xAxis={samplingSim.continuousTimeMs}
-                    xUnit="ms"
-                    dark={dark}
-                    height={165}
-                    traces={[
-                      { label: 'Input', data: samplingSim.continuousSignal, color: '#0284c7' },
-                      { label: 'Sinc', data: samplingSim.reconstructedSignal, color: '#f59e0b', dashed: true },
-                    ]}
-                    samplePoints={{
-                      x: samplingSim.sampleTimesMs,
-                      y: samplingSim.quantizedValues,
-                      color: '#10b981',
-                    }}
-                  />
-                </div>
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+                <FoundationsLabPanel />
+              </div>
 
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex gap-4 items-center">
-                  <ConstellationCanvas points={digitalSim.constellation} size={190} dark={dark} />
-                  <div className="text-xs space-y-2">
-                    <div className="font-semibold">Digital Vector Signal Analyzer</div>
-                    <div className="font-mono space-y-1 text-slate-600 dark:text-slate-300">
-                      <div>Scheme: {digitalSim.scheme}</div>
-                      <div>Eb/N0: {digitalSim.ebN0DB} dB</div>
-                      <div>Symbol Rate: {digitalSim.symbolRateKbaud} kbaud</div>
-                      <div>Measured BER: {digitalSim.measuredBer.toExponential(2)}</div>
-                      <div>Theory BER: {digitalSim.theoreticalBer.toExponential(2)}</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeSection === 'guide' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs leading-relaxed">
-              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <h3 className="text-sm font-display font-bold">1. Voice Capture & Conditioning</h3>
-                <p className="text-slate-600 dark:text-slate-300">
-                  Microphone speech is digitized at 24 kHz, high-pass filtered to remove DC rumble, low-pass filtered to band-limit voice frequencies, and scaled cleanly so the modulator operates linearly without unexpected clipping.
-                </p>
-              </div>
-              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <h3 className="text-sm font-display font-bold">2. Modulation & Demodulation</h3>
-                <p className="text-slate-600 dark:text-slate-300">
-                  Conventional AM encodes speech in envelope amplitude (distorting on envelope detectors when μ &gt; 1), DSB-SC/SSB suppress the carrier via coherent multiplication/Hilbert transform, and FM/PM encode speech in instantaneous frequency/phase for superior noise immunity.
-                </p>
-              </div>
-              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <h3 className="text-sm font-display font-bold">3. Receiver Selectivity & Link Budgets</h3>
-                <p className="text-slate-600 dark:text-slate-300">
-                  1 world unit = 50 m (0.05 km). Friis Free-Space Path Loss adds 6.02 dB per distance doubling, while receiver tuning and IF selectivity filter bandwidth balance noise/interference rejection against message fidelity.
-                </p>
-              </div>
-              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <h3 className="text-sm font-display font-bold">4. Modeling Assumptions & Limits</h3>
-                <p className="text-slate-600 dark:text-slate-300">
-                  RF propagation uses far-field Friis equations (MF ground-wave is not modeled) and a simplified heuristic terrain knife-edge loss. Complex baseband DSP runs at 24 kHz to enable live browser-side voice recovery and A/B audio comparison.
-                </p>
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+                <VsbTvPanel compact={false} />
               </div>
             </div>
           )}
@@ -382,14 +714,18 @@ export const SectionModalHost: React.FC = () => {
             <div className="max-w-xl space-y-5 text-xs">
               <div className="flex items-center justify-between p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                 <div>
-                  <div className="font-semibold text-sm">Interface & Sky Theme</div>
-                  <div className="text-slate-500">Switch Signal Valley between crisp daylight and night observatory mode</div>
+                  <div className="font-semibold text-sm">Interface &amp; Sky Theme</div>
+                  <div className="text-slate-500">
+                    Switch Signal Valley between crisp daylight and night observatory mode
+                  </div>
                 </div>
                 <div className="flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
                   <button
                     onClick={() => setTheme('light')}
                     className={`px-3 py-1.5 font-semibold cursor-pointer ${
-                      theme === 'light' ? 'bg-sky-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                      theme === 'light'
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     Light
@@ -397,7 +733,9 @@ export const SectionModalHost: React.FC = () => {
                   <button
                     onClick={() => setTheme('dark')}
                     className={`px-3 py-1.5 font-semibold cursor-pointer ${
-                      theme === 'dark' ? 'bg-sky-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                      theme === 'dark'
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     Dark
@@ -408,7 +746,9 @@ export const SectionModalHost: React.FC = () => {
               <div className="flex items-center justify-between p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                 <div>
                   <div className="font-semibold text-sm">3D Graphics Quality</div>
-                  <div className="text-slate-500">Adjust shadow maps and pixel density for laptop performance</div>
+                  <div className="text-slate-500">
+                    Adjust shadow maps and pixel density for laptop performance
+                  </div>
                 </div>
                 <div className="flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
                   {(['low', 'medium', 'high'] as const).map((q) => (
@@ -428,7 +768,10 @@ export const SectionModalHost: React.FC = () => {
               </div>
 
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
-                <div className="font-semibold text-sm">Electromagnetic Wave Visualization</div>
+                <div className="font-semibold text-sm flex items-center gap-1.5">
+                  <BookOpen className="w-4 h-4 text-sky-600" />
+                  <span>Electromagnetic Wave Visualization</span>
+                </div>
                 <div>
                   <div className="flex justify-between mb-1">
                     <span>Wave Intensity</span>

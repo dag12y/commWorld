@@ -1,5 +1,7 @@
-import { evaluateLinkBudget } from './channel';
+import { fftRadix2, ifftRadix2, nextPowerOfTwo } from './fft';
+import { computeAmPowerBreakdown, evaluateLinkBudget } from './channel';
 import {
+  AmPowerBreakdown,
   ChannelEnvironmentConfig,
   LinkBudgetResult,
   MessageSourceType,
@@ -72,6 +74,7 @@ export interface SignalSession {
   reconstructedRawGain: Float32Array;
   errorSignal: Float32Array;
   linkBudget: LinkBudgetResult;
+  amPower: AmPowerBreakdown;
   comparison: ComparisonMetrics;
   effectiveFmDeviationHz: number;
   visualCarrierHz: number;
@@ -86,6 +89,10 @@ export interface SignalSession {
     demodulated: number[];
     reconstructed: number[];
     error: number[];
+    instFreqHz: number[];
+    instPhaseRad: number[];
+    pllTrackedPhaseRad: number[];
+    pllPhaseErrorRad: number[];
   };
 }
 
@@ -119,13 +126,13 @@ export function synthesizeSourceBuffer(
   const samples = new Float32Array(numSamples);
 
   if (sourceType === 'voice_demo') {
-    // Rich formant-modulated warm station chime + speech-cadence envelope
     const notes = [392.0, 493.88, 587.33, 659.25, 587.33, 493.88];
     for (let i = 0; i < numSamples; i++) {
       const t = i / sampleRate;
       const step = Math.floor(t / 0.36) % notes.length;
       const f = notes[step];
-      const env = Math.sin(Math.min(1, ((t % 0.36) / 0.04)) * (Math.PI / 2)) *
+      const env =
+        Math.sin(Math.min(1, (t % 0.36) / 0.04) * (Math.PI / 2)) *
         Math.exp(-((t % 0.36) * 2.1));
       const val =
         (0.55 * Math.sin(2 * Math.PI * f * t) +
@@ -153,7 +160,6 @@ export function synthesizeSourceBuffer(
         }
         val = (8 / (Math.PI * Math.PI)) * s;
       } else {
-        // composite multi-tone
         val =
           0.55 * Math.sin(phase) +
           0.3 * Math.sin(2 * phase + 0.3) +
@@ -216,9 +222,6 @@ export function resampleAudio(
   return out;
 }
 
-/**
- * 2nd-order Biquad filter (real or complex I/Q).
- */
 function applyBiquadLowPass(
   signal: Float32Array,
   cutoffHz: number,
@@ -236,7 +239,10 @@ function applyBiquadLowPass(
   const a2 = (1 - alpha) / a0;
 
   const out = new Float32Array(signal.length);
-  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  let x1 = 0,
+    x2 = 0,
+    y1 = 0,
+    y2 = 0;
   for (let i = 0; i < signal.length; i++) {
     const x0 = signal[i];
     const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
@@ -267,6 +273,40 @@ function applyOnePoleHighPass(
     out[i] = y;
     prevY = y;
     prevX = x;
+  }
+  return out;
+}
+
+/**
+ * First-order FM Pre-Emphasis (1 + j f/f_p) and matching De-Emphasis 1/(1 + j f/f_p)
+ * with f_p = 2122 Hz (tau = 75 us standard broadcast FM).
+ */
+function applyPreEmphasis(signal: Float32Array, sampleRate: number): Float32Array {
+  const fp = 2122;
+  const dt = 1 / sampleRate;
+  const tau = 1 / (2 * Math.PI * fp);
+  const alpha = tau / dt;
+  const out = new Float32Array(signal.length);
+  let prevX = signal[0] ?? 0;
+  for (let i = 0; i < signal.length; i++) {
+    const x = signal[i];
+    const boosted = x + alpha * 0.45 * (x - prevX);
+    out[i] = Math.max(-1.6, Math.min(1.6, boosted));
+    prevX = x;
+  }
+  return out;
+}
+
+function applyDeEmphasis(signal: Float32Array, sampleRate: number): Float32Array {
+  const fp = 2122;
+  const dt = 1 / sampleRate;
+  const tau = 1 / (2 * Math.PI * fp) * 0.45;
+  const coeff = dt / (tau + dt);
+  const out = new Float32Array(signal.length);
+  let y = signal[0] ?? 0;
+  for (let i = 0; i < signal.length; i++) {
+    y = y + coeff * (signal[i] - y);
+    out[i] = y;
   }
   return out;
 }
@@ -311,6 +351,95 @@ function firHilbert(signal: Float32Array): Float32Array {
 }
 
 /**
+ * Builds complex baseband VSB signal from real DSB-SC message m[n] by applying
+ * an asymmetric vestigial frequency-domain filter around baseband DC (representing fc):
+ * - Positive frequencies (USB) above +fv pass at 2.0 (recovering full real part after Re{})
+ * - Transition band [-fv, +fv] follows odd-symmetric Nyquist vestige H(-f) + H(+f) = 2
+ * - Negative frequencies (LSB) below -fv are rejected (0)
+ * So Re{tx_VSB[n]} remains m[n] (allowing exact coherent recovery), while Im{tx_VSB[n]}
+ * reflects the vestigial asymmetric quadrature signal!
+ */
+export function buildVsbComplexBaseband(
+  message: Float32Array,
+  sampleRate: number,
+  vestigeCutoffHz: number
+): { txI: Float32Array; txQ: Float32Array } {
+  const n = message.length;
+  const nFft = nextPowerOfTwo(n);
+  const re = new Float64Array(nFft);
+  const im = new Float64Array(nFft);
+  for (let i = 0; i < n; i++) {
+    re[i] = message[i];
+  }
+  fftRadix2(re, im);
+
+  const fv = Math.max(40, Math.min(sampleRate * 0.25, vestigeCutoffHz));
+  // Frequency bin mapping: k=0 is DC; 1..nFft/2-1 positive freqs; nFft/2+1..nFft-1 negative freqs
+  for (let k = 0; k < nFft; k++) {
+    const f = k <= nFft / 2 ? (k * sampleRate) / nFft : ((k - nFft) * sampleRate) / nFft;
+    let h = 1.0;
+    if (f >= fv) {
+      h = 2.0;
+    } else if (f <= -fv) {
+      h = 0.0;
+    } else {
+      // Odd-symmetric raised-cosine vestigial roll-off: H(-f) + H(f) = 2
+      h = 1.0 + Math.sin((Math.PI * f) / (2 * fv));
+    }
+    re[k] *= h;
+    im[k] *= h;
+  }
+
+  ifftRadix2(re, im);
+  const txI = new Float32Array(n);
+  const txQ = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    txI[i] = re[i];
+    txQ[i] = im[i];
+  }
+  return { txI, txQ };
+}
+
+/**
+ * Simplified educational 2nd-order Phase-Locked Loop (PLL) tracker operating on complex
+ * received baseband r_f[n] = I + jQ. Tracks instantaneous input phase and outputs
+ * tracked phase and phase error signal.
+ */
+function runEducationalPll(
+  filteredI: Float32Array,
+  filteredQ: Float32Array,
+  sampleRate: number
+): { trackedPhase: Float32Array; phaseError: Float32Array } {
+  const n = filteredI.length;
+  const trackedPhase = new Float32Array(n);
+  const phaseError = new Float32Array(n);
+
+  // Educational loop bandwidth ~1.4 kHz for audio baseband tracking
+  const wn = (2 * Math.PI * 1400) / sampleRate;
+  const zeta = 0.707;
+  const kpLoop = 2 * zeta * wn;
+  const kiLoop = wn * wn;
+
+  let vcoPhase = Math.atan2(filteredQ[0] ?? 0, filteredI[0] ?? 1);
+  let integrator = 0;
+
+  for (let i = 0; i < n; i++) {
+    const inPhase = Math.atan2(filteredQ[i], filteredI[i]);
+    let err = inPhase - vcoPhase;
+    while (err > Math.PI) err -= 2 * Math.PI;
+    while (err < -Math.PI) err += 2 * Math.PI;
+
+    integrator += kiLoop * err;
+    const freqStep = kpLoop * err + integrator;
+    vcoPhase += freqStep;
+
+    trackedPhase[i] = vcoPhase;
+    phaseError[i] = err;
+  }
+  return { trackedPhase, phaseError };
+}
+
+/**
  * Stage 1: MessageConditioner
  */
 export function conditionMessageSignal(
@@ -326,13 +455,11 @@ export function conditionMessageSignal(
   const lp = applyBiquadLowPass(hp, cfg.lowPassHz, sampleRate);
 
   let peak = 0;
-  let sumSq = 0;
   let clippedSamples = 0;
   for (let i = 0; i < lp.length; i++) {
     const a = Math.abs(lp[i]);
     if (a > peak) peak = a;
     if (a > 1.0) clippedSamples++;
-    sumSq += lp[i] * lp[i];
   }
 
   const conditioned = new Float32Array(lp.length);
@@ -396,48 +523,61 @@ export function runEndToEndSignalSession(params: {
   const { conditioned: conditionedMessage, stats: conditionerStats } =
     conditionMessageSignal(rawTrimmedSamples, fs, conditioner);
 
+  // Optional FM Pre-Emphasis
+  const modulatorInput =
+    tx.modulation === 'FM' && tx.fmPreEmphasisEnabled
+      ? applyPreEmphasis(conditionedMessage, fs)
+      : conditionedMessage;
+
   // 2. Complex Baseband Modulator
   const txComplexI = new Float32Array(n);
   const txComplexQ = new Float32Array(n);
+  const ac = Math.max(0.4, Math.min(2.0, tx.carrierAmplitudeAc ?? 1.0));
 
   // Baseband FM deviation mapped proportionally into alias-free audio baseband (< 0.35 * fs)
-  const effectiveFmDeviationHz = Math.min(
-    fs * 0.35,
-    Math.max(300, tx.fmDeviationKHz * 95)
-  );
+  const effectiveFmDeviationHz = Math.min(fs * 0.35, Math.max(300, tx.fmDeviationKHz * 95));
 
   if (!tx.enabled) {
     // Transmitter off: zero radiated RF envelope
   } else if (tx.modulation === 'AM') {
     for (let i = 0; i < n; i++) {
-      txComplexI[i] = 1 + tx.modulationIndex * conditionedMessage[i];
+      txComplexI[i] = ac * (1 + tx.modulationIndex * modulatorInput[i]);
       txComplexQ[i] = 0;
     }
   } else if (tx.modulation === 'DSB-SC') {
     for (let i = 0; i < n; i++) {
-      txComplexI[i] = conditionedMessage[i];
+      txComplexI[i] = ac * modulatorInput[i];
       txComplexQ[i] = 0;
     }
   } else if (tx.modulation === 'SSB') {
-    const hilb = firHilbert(conditionedMessage);
+    const hilb = firHilbert(modulatorInput);
+    const sideSign = tx.ssbSideband === 'LSB' ? -1 : 1; // +1 USB: m*cos - mH*sin, -1 LSB: m*cos + mH*sin
     for (let i = 0; i < n; i++) {
-      txComplexI[i] = conditionedMessage[i];
-      txComplexQ[i] = hilb[i]; // USB analytic signal
+      txComplexI[i] = ac * modulatorInput[i];
+      txComplexQ[i] = ac * sideSign * hilb[i];
+    }
+  } else if (tx.modulation === 'VSB') {
+    const vestigeRatio = Math.max(0.05, Math.min(0.5, tx.vsbVestigeRatio ?? 0.25));
+    const vestigeCutoffHz = Math.max(80, tx.messageFreqHz * vestigeRatio * 1.15);
+    const { txI, txQ } = buildVsbComplexBaseband(modulatorInput, fs, vestigeCutoffHz);
+    for (let i = 0; i < n; i++) {
+      txComplexI[i] = ac * txI[i];
+      txComplexQ[i] = ac * txQ[i];
     }
   } else if (tx.modulation === 'FM') {
     let phase = 0;
     const stepScale = (2 * Math.PI * effectiveFmDeviationHz) / fs;
     for (let i = 0; i < n; i++) {
-      phase += stepScale * conditionedMessage[i];
-      txComplexI[i] = Math.cos(phase);
-      txComplexQ[i] = Math.sin(phase);
+      phase += stepScale * modulatorInput[i];
+      txComplexI[i] = ac * Math.cos(phase);
+      txComplexQ[i] = ac * Math.sin(phase);
     }
   } else {
     // PM
     for (let i = 0; i < n; i++) {
-      const ph = tx.pmSensitivityRad * conditionedMessage[i];
-      txComplexI[i] = Math.cos(ph);
-      txComplexQ[i] = Math.sin(ph);
+      const ph = tx.pmSensitivityRad * modulatorInput[i];
+      txComplexI[i] = ac * Math.cos(ph);
+      txComplexQ[i] = ac * Math.sin(ph);
     }
   }
 
@@ -450,7 +590,6 @@ export function runEndToEndSignalSession(params: {
   txPower /= Math.max(1, n);
 
   const snrPreLinear = Math.pow(10, Math.max(-15, Math.min(60, linkBudget.snrPreDB)) / 10);
-  // Calibrate noise variance against signal power and pre-detection SNR
   const activeSigPower = tx.enabled ? Math.max(1e-4, txPower) : 0.25;
   const noisePowerTotal = activeSigPower / snrPreLinear;
   const noiseStdPerDim = Math.sqrt(noisePowerTotal * 0.5);
@@ -458,7 +597,7 @@ export function runEndToEndSignalSession(params: {
 
   const rxComplexI = new Float32Array(n);
   const rxComplexQ = new Float32Array(n);
-  const multipathDelaySamples = Math.round(0.003 * fs); // 3 ms echo if multipath enabled
+  const multipathDelaySamples = Math.round(0.003 * fs);
   const intAmp = rxDsp.interferenceEnabled
     ? Math.sqrt(activeSigPower) * Math.pow(10, rxDsp.interferenceLevelDB / 20)
     : 0;
@@ -480,12 +619,15 @@ export function runEndToEndSignalSession(params: {
   }
 
   // 4. Receiver Tuning Frequency Shift & IF Channel-Selectivity Filter
-  // Map MHz tuning error into complex baseband shift so detuning slides outside filter passband
-  const freqErrorHz = (tx.carrierFreqMHz - rx.tunedFreqMHz) * 1e6 + rxDsp.loFreqOffsetHz;
-  // Scale MHz error gently so ±0.2 MHz shows clear skirt attenuation
+  // RF detuning (MHz) shifts outside IF filter skirt; fineTuningOffsetHz & loFreqOffsetHz apply exact audio Hz shift (for SSB pitch shift)
+  const rfTuningErrorHz = (tx.carrierFreqMHz - rx.tunedFreqMHz) * 1e6;
+  const fineOffsetHz = (rx.fineTuningOffsetHz ?? 0) + rxDsp.loFreqOffsetHz;
   const shiftedI = new Float32Array(n);
   const shiftedQ = new Float32Array(n);
-  const effectiveShiftHz = Math.max(-fs * 0.48, Math.min(fs * 0.48, freqErrorHz * 0.04));
+  const effectiveShiftHz = Math.max(
+    -fs * 0.48,
+    Math.min(fs * 0.48, rfTuningErrorHz * 0.04 + fineOffsetHz)
+  );
 
   for (let i = 0; i < n; i++) {
     const theta = (2 * Math.PI * effectiveShiftHz * i) / fs + rxDsp.loPhaseOffsetRad;
@@ -495,33 +637,50 @@ export function runEndToEndSignalSession(params: {
     shiftedQ[i] = rxComplexQ[i] * c - rxComplexI[i] * s;
   }
 
-  // Receiver channel low-pass filter cutoff = half of receiver bandwidth (scaled cleanly to audio/FM range)
   const filterCutoffHz = Math.max(250, Math.min(fs * 0.44, rx.bandwidthKHz * 42));
   const filteredI = applyBiquadLowPass(shiftedI, filterCutoffHz, fs);
   const filteredQ = applyBiquadLowPass(shiftedQ, filterCutoffHz, fs);
+
+  // Run educational PLL tracker for PM / carrier tracking telemetry
+  const pllResult = runEducationalPll(filteredI, filteredQ, fs);
 
   // 5. Demodulator
   const demodulatedRaw = new Float32Array(n);
   if (tx.enabled) {
     if (tx.modulation === 'AM' && rx.amDetector === 'envelope') {
-      // Actual complex envelope magnitude |r_f[n]| -> exhibits authentic overmodulation distortion when mu > 1!
+      // Actual complex envelope magnitude |r_f[n]| with optional RC leaky follower time constant
       const envMag = new Float32Array(n);
+      const rcMs = rx.envelopeRcTimeConstantMs ?? 0;
+      let held = 0;
+      const decay =
+        rcMs > 0.05 ? Math.exp(-1000 / (fs * Math.max(0.2, rcMs))) : 0;
       let mean = 0;
       for (let i = 0; i < n; i++) {
         const mag = Math.hypot(filteredI[i], filteredQ[i]);
-        envMag[i] = mag;
-        mean += mag;
+        if (rcMs > 0.05) {
+          held = Math.max(mag, held * decay);
+          envMag[i] = held;
+        } else {
+          envMag[i] = mag;
+        }
+        mean += envMag[i];
       }
       mean /= Math.max(1, n);
-      const invMu = 1 / Math.max(0.05, tx.modulationIndex);
+      const invMu = 1 / Math.max(0.05, ac * tx.modulationIndex);
       for (let i = 0; i < n; i++) {
         demodulatedRaw[i] = (envMag[i] - mean) * invMu;
       }
-    } else if (tx.modulation === 'AM' || tx.modulation === 'DSB-SC' || tx.modulation === 'SSB') {
+    } else if (
+      tx.modulation === 'AM' ||
+      tx.modulation === 'DSB-SC' ||
+      tx.modulation === 'SSB' ||
+      tx.modulation === 'VSB'
+    ) {
       let mean = 0;
       for (let i = 0; i < n; i++) mean += filteredI[i];
       mean /= Math.max(1, n);
-      const invScale = tx.modulation === 'AM' ? 1 / Math.max(0.05, tx.modulationIndex) : 1;
+      const invScale =
+        tx.modulation === 'AM' ? 1 / Math.max(0.05, ac * tx.modulationIndex) : 1 / ac;
       for (let i = 0; i < n; i++) {
         demodulatedRaw[i] =
           (tx.modulation === 'AM' ? filteredI[i] - mean : filteredI[i]) * invScale;
@@ -535,21 +694,30 @@ export function runEndToEndSignalSession(params: {
         demodulatedRaw[i] = Math.atan2(cross, dot) * invGain;
       }
       demodulatedRaw[0] = demodulatedRaw[1] ?? 0;
-    } else {
-      // PM phase unwrapping demodulator
-      let prevPhase = Math.atan2(filteredQ[0] ?? 0, filteredI[0] ?? 1);
-      let unwrapped = prevPhase;
-      const invKp = 1 / Math.max(0.05, tx.pmSensitivityRad);
-      for (let i = 0; i < n; i++) {
-        const ph = Math.atan2(filteredQ[i], filteredI[i]);
-        let d = ph - prevPhase;
-        while (d > Math.PI) d -= 2 * Math.PI;
-        while (d < -Math.PI) d += 2 * Math.PI;
-        unwrapped += d;
-        prevPhase = ph;
-        demodulatedRaw[i] = unwrapped * invKp;
+      if (tx.fmPreEmphasisEnabled && rx.deEmphasisEnabled !== false) {
+        const deEmph = applyDeEmphasis(demodulatedRaw, fs);
+        demodulatedRaw.set(deEmph);
       }
-      // Remove any slow DC drift
+    } else {
+      // PM phase demodulator (supports simplified educational PLL tracking or unwrapped phase)
+      const invKp = 1 / Math.max(0.05, tx.pmSensitivityRad);
+      if (rx.pmPllTrackingEnabled) {
+        for (let i = 0; i < n; i++) {
+          demodulatedRaw[i] = pllResult.trackedPhase[i] * invKp;
+        }
+      } else {
+        let prevPhase = Math.atan2(filteredQ[0] ?? 0, filteredI[0] ?? 1);
+        let unwrapped = prevPhase;
+        for (let i = 0; i < n; i++) {
+          const ph = Math.atan2(filteredQ[i], filteredI[i]);
+          let d = ph - prevPhase;
+          while (d > Math.PI) d -= 2 * Math.PI;
+          while (d < -Math.PI) d += 2 * Math.PI;
+          unwrapped += d;
+          prevPhase = ph;
+          demodulatedRaw[i] = unwrapped * invKp;
+        }
+      }
       const mean = demodulatedRaw.reduce((a, b) => a + b, 0) / Math.max(1, n);
       for (let i = 0; i < n; i++) demodulatedRaw[i] -= mean;
     }
@@ -625,11 +793,11 @@ export function runEndToEndSignalSession(params: {
         ? 45
         : -40;
 
-  // 8. Build compact 512-point visual preview slice (from steady middle segment or beginning)
+  // 8. Build compact 512-point visual preview slice
   const previewCount = 512;
   const windowSamples = Math.min(n, Math.round(0.025 * fs)); // 25 ms inspection window
   const offset = n > windowSamples * 2 ? Math.floor(n * 0.2) : 0;
-  const visualCarrierHz = 3600; // Illustrative scaled carrier for time-domain plot clarity
+  const visualCarrierHz = 3600;
 
   const timeAxisMs: number[] = [];
   const original: number[] = [];
@@ -641,13 +809,29 @@ export function runEndToEndSignalSession(params: {
   const demodulated: number[] = [];
   const reconstructed: number[] = [];
   const error: number[] = [];
+  const instFreqHz: number[] = [];
+  const instPhaseRad: number[] = [];
+  const pllTrackedPhaseRad: number[] = [];
+  const pllPhaseErrorRad: number[] = [];
 
   for (let p = 0; p < previewCount; p++) {
-    const idx = Math.min(n - 1, offset + Math.floor((p / (previewCount - 1)) * (windowSamples - 1)));
+    const idx = Math.min(
+      n - 1,
+      offset + Math.floor((p / (previewCount - 1)) * (windowSamples - 1))
+    );
+    const prevIdx = Math.max(0, idx - 1);
     const tSec = idx / fs;
     const wcT = 2 * Math.PI * visualCarrierHz * tSec;
     const cosW = Math.cos(wcT);
     const sinW = Math.sin(wcT);
+
+    // Instantaneous baseband frequency deviation & phase
+    const cross =
+      txComplexI[prevIdx] * txComplexQ[idx] - txComplexQ[prevIdx] * txComplexI[idx];
+    const dot =
+      txComplexI[prevIdx] * txComplexI[idx] + txComplexQ[prevIdx] * txComplexQ[idx];
+    const dPhi = Math.atan2(cross, dot);
+    const instF = (dPhi * fs) / (2 * Math.PI);
 
     timeAxisMs.push(Number(((tSec - offset / fs) * 1000).toFixed(3)));
     original.push(rawTrimmedSamples[idx]);
@@ -659,7 +843,16 @@ export function runEndToEndSignalSession(params: {
     demodulated.push(demodulatedRaw[idx]);
     reconstructed.push(reconstructedRawGain[idx]);
     error.push(errorSignal[idx]);
+    instFreqHz.push(Number(instF.toFixed(1)));
+    instPhaseRad.push(Number(Math.atan2(txComplexQ[idx], txComplexI[idx]).toFixed(4)));
+    pllTrackedPhaseRad.push(Number(pllResult.trackedPhase[idx].toFixed(4)));
+    pllPhaseErrorRad.push(Number(pllResult.phaseError[idx].toFixed(4)));
   }
+
+  let msgPower = 0;
+  for (let i = 0; i < n; i++) msgPower += conditionedMessage[i] * conditionedMessage[i];
+  msgPower /= Math.max(1, n);
+  const amPower = computeAmPowerBreakdown(tx, Math.min(1, msgPower));
 
   return {
     sessionId: params.sessionId ?? `sess-${Date.now()}`,
@@ -680,6 +873,7 @@ export function runEndToEndSignalSession(params: {
     reconstructedRawGain,
     errorSignal,
     linkBudget,
+    amPower,
     comparison: {
       inputSnrDB: linkBudget.snrPreDB,
       outputSnrDB: Number(outputSnrDB.toFixed(2)),
@@ -702,6 +896,10 @@ export function runEndToEndSignalSession(params: {
       demodulated,
       reconstructed,
       error,
+      instFreqHz,
+      instPhaseRad,
+      pllTrackedPhaseRad,
+      pllPhaseErrorRad,
     },
   };
 }

@@ -260,13 +260,13 @@ export const FollowSignalNavigator: React.FC = () => {
 
           {followStageIndex === 3 && (
             <div className="space-y-2">
-              <div className="grid grid-cols-5 gap-1">
-                {(['AM', 'DSB-SC', 'SSB', 'FM', 'PM'] as AnalogModulationScheme[]).map(
+              <div className="grid grid-cols-6 gap-1">
+                {(['AM', 'DSB-SC', 'SSB', 'VSB', 'FM', 'PM'] as AnalogModulationScheme[]).map(
                   (m) => (
                     <button
                       key={m}
                       onClick={() => updateTransmitter(tx.id, { modulation: m, isDigital: false })}
-                      className={`py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+                      className={`py-1 rounded text-[10px] font-semibold border cursor-pointer ${
                         tx.modulation === m
                           ? 'bg-sky-600 text-white border-sky-600'
                           : 'border-slate-200 dark:border-slate-700'
@@ -296,6 +296,45 @@ export const FollowSignalNavigator: React.FC = () => {
                   />
                 </div>
               )}
+              {tx.modulation === 'SSB' && (
+                <div className="flex items-center justify-between">
+                  <span>Sideband Filter</span>
+                  <div className="flex gap-1">
+                    {(['USB', 'LSB'] as const).map((sb) => (
+                      <button
+                        key={sb}
+                        onClick={() => updateTransmitter(tx.id, { ssbSideband: sb })}
+                        className={`px-2 py-0.5 rounded text-[11px] font-semibold border cursor-pointer ${
+                          tx.ssbSideband === sb
+                            ? 'bg-sky-600 text-white border-sky-600'
+                            : 'border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        {sb}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {tx.modulation === 'VSB' && (
+                <div>
+                  <div className="flex justify-between">
+                    <span>VSB Vestige Ratio</span>
+                    <span className="font-mono">{Math.round(tx.vsbVestigeRatio * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={0.5}
+                    step={0.05}
+                    value={tx.vsbVestigeRatio}
+                    onChange={(e) =>
+                      updateTransmitter(tx.id, { vsbVestigeRatio: Number(e.target.value) })
+                    }
+                    className="w-full accent-amber-600"
+                  />
+                </div>
+              )}
               {tx.modulation === 'FM' && (
                 <div>
                   <div className="flex justify-between">
@@ -310,6 +349,25 @@ export const FollowSignalNavigator: React.FC = () => {
                     value={tx.fmDeviationKHz}
                     onChange={(e) =>
                       updateTransmitter(tx.id, { fmDeviationKHz: Number(e.target.value) })
+                    }
+                    className="w-full accent-sky-600"
+                  />
+                </div>
+              )}
+              {tx.modulation === 'PM' && (
+                <div>
+                  <div className="flex justify-between">
+                    <span>PM Sensitivity (kp)</span>
+                    <span className="font-mono">{tx.pmSensitivityRad.toFixed(2)} rad</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={3.14}
+                    step={0.05}
+                    value={tx.pmSensitivityRad}
+                    onChange={(e) =>
+                      updateTransmitter(tx.id, { pmSensitivityRad: Number(e.target.value) })
                     }
                     className="w-full accent-sky-600"
                   />
@@ -397,7 +455,12 @@ export const FollowSignalNavigator: React.FC = () => {
               <div className="flex items-center justify-between">
                 <span>RX Tuned: {rx.tunedFreqMHz.toFixed(2)} MHz</span>
                 <button
-                  onClick={() => updateReceiver(rx.id, { tunedFreqMHz: tx.carrierFreqMHz })}
+                  onClick={() =>
+                    updateReceiver(rx.id, {
+                      tunedFreqMHz: tx.carrierFreqMHz,
+                      fineTuningOffsetHz: 0,
+                    })
+                  }
                   className="text-sky-600 font-semibold hover:underline cursor-pointer"
                 >
                   Auto-Tune ({tx.carrierFreqMHz.toFixed(2)})
@@ -415,19 +478,19 @@ export const FollowSignalNavigator: React.FC = () => {
                 className="w-full accent-cyan-600"
               />
               <div className="flex justify-between">
-                <span>IF Bandwidth: {rx.bandwidthKHz} kHz</span>
-                <span className="font-mono">Loss: {link.tuningLossDB.toFixed(1)} dB</span>
+                <span>Fine Tune Offset: {rx.fineTuningOffsetHz} Hz</span>
+                <span>IF BW: {rx.bandwidthKHz} kHz</span>
               </div>
               <input
                 type="range"
-                min={15}
-                max={380}
-                step={5}
-                value={rx.bandwidthKHz}
+                min={-1200}
+                max={1200}
+                step={50}
+                value={rx.fineTuningOffsetHz}
                 onChange={(e) =>
-                  updateReceiver(rx.id, { bandwidthKHz: Number(e.target.value) })
+                  updateReceiver(rx.id, { fineTuningOffsetHz: Number(e.target.value) })
                 }
-                className="w-full accent-cyan-600"
+                className="w-full accent-violet-600"
               />
             </div>
           )}

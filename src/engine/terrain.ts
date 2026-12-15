@@ -38,8 +38,9 @@ export const VALLEY_BUILDINGS: BuildingObstacle[] = [
   { name: 'Neighborhood House 1', x: -4, z: -20, halfWidth: 3.0, halfDepth: 2.8, height: 4.2, attenuationDB: 4.5 },
   { name: 'Neighborhood House 2', x: 10, z: -22, halfWidth: 3.2, halfDepth: 2.8, height: 4.6, attenuationDB: 4.5 },
   { name: 'Neighborhood House 3', x: 22, z: -14, halfWidth: 3.0, halfDepth: 3.0, height: 4.2, attenuationDB: 4.5 },
-  { name: 'Town Hall & Lab', x: -16, z: 6, halfWidth: 4.6, halfDepth: 3.8, height: 5.2, attenuationDB: 5.5 },
-  { name: 'Digital Tech Hub', x: -36, z: 26, halfWidth: 4.2, halfDepth: 3.8, height: 6.4, attenuationDB: 6.5 },
+  { name: 'Engineering Lab', x: -16, z: 6, halfWidth: 4.6, halfDepth: 3.8, height: 5.2, attenuationDB: 5.5 },
+  { name: 'Amateur Radio Station', x: -34, z: 26, halfWidth: 3.6, halfDepth: 3.0, height: 4.5, attenuationDB: 4.5 },
+  { name: 'Analog TV Studio', x: 32, z: 24, halfWidth: 4.4, halfDepth: 3.6, height: 5.4, attenuationDB: 5.5 },
   { name: 'Rural Cabin', x: 42, z: -10, halfWidth: 2.8, halfDepth: 2.4, height: 3.6, attenuationDB: 3.5 },
 ];
 

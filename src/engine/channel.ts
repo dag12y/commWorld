@@ -1,5 +1,6 @@
 import { evaluatePathObstructions } from './terrain';
 import {
+  AmPowerBreakdown,
   ChannelEnvironmentConfig,
   LinkBudgetResult,
   ReceiverConfig,
@@ -63,6 +64,54 @@ export function computeThermalNoiseFloorDBm(
 }
 
 /**
+ * Computes carrier vs. sideband power breakdown & modulation efficiency (Chapter 2):
+ * For sinusoidal tone m(t) = cos(wm t):
+ * - Conventional AM: Pc / Ptotal = 2 / (2 + mu^2), Psb / Ptotal = mu^2 / (2 + mu^2)
+ * - DSB-SC & SSB: Pc = 0, efficiency = 100% (carrier power saved vs AM at mu=1 is 66.7%)
+ * - VSB (suppressed carrier): Pc = 0, ~100% sideband efficiency (or small pilot carrier if broadcast TV)
+ */
+export function computeAmPowerBreakdown(
+  tx: TransmitterConfig,
+  messagePowerNorm = 0.5
+): AmPowerBreakdown {
+  const pt = Math.max(0, tx.powerWatts);
+  if (tx.modulation === 'AM') {
+    const mu = Math.max(0, tx.modulationIndex);
+    const sbRatio = mu * mu * messagePowerNorm;
+    const totalNorm = 1 + sbRatio;
+    const carrierPowerW = pt * (1 / totalNorm);
+    const sidebandPowerW = pt * (sbRatio / totalNorm);
+    const efficiencyPct = (sidebandPowerW / Math.max(1e-9, pt)) * 100;
+    return {
+      carrierPowerW: Number(carrierPowerW.toFixed(2)),
+      sidebandPowerW: Number(sidebandPowerW.toFixed(2)),
+      totalTxPowerW: Number(pt.toFixed(2)),
+      efficiencyPct: Number(efficiencyPct.toFixed(1)),
+      carrierSavedPct: 0,
+    };
+  }
+  if (tx.modulation === 'DSB-SC' || tx.modulation === 'SSB' || tx.modulation === 'VSB') {
+    const muRef = Math.max(0.1, Math.min(1, tx.modulationIndex));
+    const amCarrierFrac = 1 / (1 + muRef * muRef * messagePowerNorm);
+    return {
+      carrierPowerW: 0,
+      sidebandPowerW: Number(pt.toFixed(2)),
+      totalTxPowerW: Number(pt.toFixed(2)),
+      efficiencyPct: 100,
+      carrierSavedPct: Number((amCarrierFrac * 100).toFixed(1)),
+    };
+  }
+  // FM / PM constant envelope
+  return {
+    carrierPowerW: Number(pt.toFixed(2)),
+    sidebandPowerW: 0,
+    totalTxPowerW: Number(pt.toFixed(2)),
+    efficiencyPct: 100,
+    carrierSavedPct: 0,
+  };
+}
+
+/**
  * Computes occupied RF transmission bandwidth in kHz based on modulation scheme.
  */
 export function computeOccupiedBandwidthKHz(tx: TransmitterConfig): number {
@@ -83,6 +132,10 @@ export function computeOccupiedBandwidthKHz(tx: TransmitterConfig): number {
       return Number((2 * fmKHz).toFixed(2));
     case 'SSB':
       return Number(fmKHz.toFixed(2));
+    case 'VSB': {
+      const vestige = Math.max(0.05, Math.min(0.5, tx.vsbVestigeRatio ?? 0.25));
+      return Number((fmKHz * (1 + vestige)).toFixed(2));
+    }
     case 'FM':
       // Carson's rule: B_T = 2 * (delta_f + f_m)
       return Number((2 * (tx.fmDeviationKHz + fmKHz)).toFixed(2));
@@ -207,23 +260,36 @@ export function evaluateLinkBudget(
 
   const snrPreDB = rxPowerDBm - noiseFloorDBm;
 
-  // Post-demodulation SNR gain / threshold behavior
+  // Post-demodulation SNR gain / threshold behavior (ECEG-3174 Chapter 4)
   let snrPostDB = snrPreDB;
   if (!tx.isDigital) {
     if (tx.modulation === 'FM') {
       const fmKHz = Math.max(0.1, tx.messageFreqHz / 1000);
       const beta = tx.fmDeviationKHz / fmKHz;
-      // Wideband FM processing gain above ~10 dB threshold, rapid cliff below threshold
+      const preEmphBonus = tx.fmPreEmphasisEnabled && rx.deEmphasisEnabled !== false ? 3.5 : 0;
       if (snrPreDB >= 10) {
-        snrPostDB = snrPreDB + 10 * Math.log10(Math.max(1, 1.5 * beta * beta));
+        snrPostDB = snrPreDB + 10 * Math.log10(Math.max(1, 1.5 * beta * beta)) + preEmphBonus;
       } else {
         snrPostDB = snrPreDB - (10 - snrPreDB) * 0.9;
+      }
+    } else if (tx.modulation === 'PM') {
+      const betaPM = Math.max(0.2, tx.pmSensitivityRad * tx.messageAmplitude);
+      if (snrPreDB >= 10) {
+        snrPostDB = snrPreDB + 10 * Math.log10(Math.max(1, 0.5 * betaPM * betaPM));
+      } else {
+        snrPostDB = snrPreDB - (10 - snrPreDB) * 0.85;
       }
     } else if (tx.modulation === 'AM') {
       // Envelope detector efficiency: mu^2 / (2 + mu^2)
       const mu = Math.min(1, tx.modulationIndex);
       const efficiencyGainDB = 10 * Math.log10((mu * mu) / (2 + mu * mu));
       snrPostDB = snrPreDB + efficiencyGainDB;
+    } else if (tx.modulation === 'DSB-SC' || tx.modulation === 'SSB') {
+      // Coherent DSB-SC & SSB match baseband SNR figure-of-merit (~1) when carrier power is eliminated
+      snrPostDB = snrPreDB;
+    } else if (tx.modulation === 'VSB') {
+      const vestige = Math.max(0.05, Math.min(0.5, tx.vsbVestigeRatio ?? 0.25));
+      snrPostDB = snrPreDB - 10 * Math.log10(1 + vestige * 0.4);
     }
   }
 

@@ -3,12 +3,13 @@ import { DistrictId } from '../engine/types';
 import { useCommStore } from '../store/useCommStore';
 
 const DISTRICT_MARKERS: Array<{ id: DistrictId; label: string; x: number; z: number; color: string }> = [
-  { id: 'radio_station', label: 'Station', x: -26, z: -18, color: '#ef4444' },
-  { id: 'neighborhood', label: 'Homes', x: 10, z: -20, color: '#3b82f6' },
+  { id: 'radio_station', label: 'AM/FM', x: -26, z: -18, color: '#ef4444' },
+  { id: 'neighborhood', label: 'Homes/TV', x: 10, z: -20, color: '#3b82f6' },
   { id: 'park', label: 'Park', x: -4, z: 20, color: '#10b981' },
   { id: 'mountain', label: 'Mountain', x: 44, z: -10, color: '#64748b' },
-  { id: 'digital_district', label: 'Cellular', x: -34, z: 28, color: '#8b5cf6' },
-  { id: 'satellite_station', label: 'Sat Dish', x: 34, z: 34, color: '#f59e0b' },
+  { id: 'amateur_station', label: 'Amateur', x: -34, z: 26, color: '#8b5cf6' },
+  { id: 'tv_station', label: 'TV Studio', x: 32, z: 24, color: '#f59e0b' },
+  { id: 'twoway_zone', label: 'Two-Way', x: -14, z: 24, color: '#ec4899' },
   { id: 'engineering_lab', label: 'Lab', x: -16, z: 6, color: '#0ea5e9' },
 ];
 
@@ -27,7 +28,7 @@ export const MiniMap: React.FC = () => {
   const toPct = (v: number) => `${toNorm(v)}%`;
 
   return (
-    <div className="pointer-events-auto w-44 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-sm p-2.5">
+    <div className="pointer-events-auto w-48 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-2.5">
       <div className="flex items-center justify-between mb-1.5">
         <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
           Signal Valley Map
@@ -37,7 +38,6 @@ export const MiniMap: React.FC = () => {
         </span>
       </div>
       <div className="relative w-full h-32 rounded-lg bg-emerald-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 overflow-hidden">
-        {/* Active communication path SVG */}
         <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
           <line
             x1={toNorm(tx.position.x)}
@@ -63,7 +63,7 @@ export const MiniMap: React.FC = () => {
               className="block w-2.5 h-2.5 rounded-sm border border-white dark:border-slate-900 shadow-sm"
               style={{ backgroundColor: d.color }}
             />
-            <span className="block text-[9px] font-medium text-slate-700 dark:text-slate-300 leading-none mt-0.5 whitespace-nowrap">
+            <span className="block text-[8px] font-medium text-slate-700 dark:text-slate-300 leading-none mt-0.5 whitespace-nowrap">
               {d.label}
             </span>
           </button>

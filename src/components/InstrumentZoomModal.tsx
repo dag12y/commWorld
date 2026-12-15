@@ -67,7 +67,7 @@ export const InstrumentZoomModal: React.FC = () => {
               {instrumentZoomType === 'comparison' && 'Time-Aligned Audio Error Analyzer'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {tx.isDigital ? tx.digitalModulation : tx.modulation} · Hover to inspect cursor values, click waveform to lock Marker B
+              {tx.modulation} · Hover to inspect cursor values, click waveform to lock Marker B
             </p>
           </div>
           <div className="flex items-center gap-2">

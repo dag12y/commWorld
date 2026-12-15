@@ -36,7 +36,9 @@ export default function App() {
   const receivers = useCommStore((s) => s.receivers);
   const selectedTxId = useCommStore((s) => s.selectedTxId);
   const selectedRxId = useCommStore((s) => s.selectedRxId);
+  const selectedObjectId = useCommStore((s) => s.selectedObjectId);
   const activeRoom = useCommStore((s) => s.activeRoom);
+  const enterRoom = useCommStore((s) => s.enterRoom);
   const exitBuilding = useCommStore((s) => s.exitBuilding);
   const followSignalActive = useCommStore((s) => s.followSignalActive);
 
@@ -99,6 +101,20 @@ export default function App() {
   const measuredDistUnits =
     mA && mB ? Math.hypot(mB.x - mA.x, mB.y - mA.y, mB.z - mA.z) : null;
   const measuredKm = measuredDistUnits !== null ? measuredDistUnits * WORLD_UNIT_TO_KM : null;
+
+  const enterableSelection: Record<
+    string,
+    { room: Parameters<typeof enterRoom>[0]; label: string }
+  > = {
+    'tx-radio': { room: 'studio_booth', label: 'Enter Radio Station' },
+    'tx-amateur': { room: 'amateur_station', label: 'Enter Amateur Shack' },
+    'tx-tv': { room: 'tv_studio', label: 'Enter TV Studio' },
+    'tx-lab-dsb': { room: 'eng_lab', label: 'Enter Engineering Lab' },
+    engineering_lab: { room: 'eng_lab', label: 'Enter Engineering Lab' },
+    'rx-home': { room: 'living_room', label: 'Enter Living Room' },
+    'rx-tv': { room: 'living_room', label: 'Enter Living Room' },
+  };
+  const enterPrompt = activeRoom === 'outside' ? enterableSelection[selectedObjectId] : undefined;
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -218,13 +234,22 @@ export default function App() {
                       </span>
                     </div>
 
-                    {activeRoom !== 'outside' && (
+                    {activeRoom !== 'outside' ? (
                       <button
                         onClick={exitBuilding}
                         className="pointer-events-auto px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold shadow-sm cursor-pointer"
                       >
                         Exit Room
                       </button>
+                    ) : (
+                      enterPrompt && (
+                        <button
+                          onClick={() => enterRoom(enterPrompt.room)}
+                          className="pointer-events-auto px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm cursor-pointer"
+                        >
+                          {enterPrompt.label}
+                        </button>
+                      )
                     )}
                   </div>
 
@@ -234,7 +259,7 @@ export default function App() {
                   {/* Active Tool Context Helper */}
                   {activeTool === 'move_receiver' && (
                     <div className="pointer-events-auto px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-medium shadow-sm max-w-xs">
-                      Drag a movable receiver (Park Radio, Rural Radio, or Mobile Phone) or click ground to reposition it.
+                      Drag a movable receiver (Park Radio, Rural Radio, Amateur RX, or Two-Way RX) or click ground to reposition it.
                     </div>
                   )}
 

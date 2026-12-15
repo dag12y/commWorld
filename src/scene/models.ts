@@ -663,10 +663,17 @@ export function createNeighborhoodHouse(options: {
   hasRooftopAntenna: boolean;
   hasInterior?: boolean;
   mats: ValleyMaterialLibrary;
-}): { group: THREE.Group; cutawayShell: THREE.Group } {
+}): {
+  group: THREE.Group;
+  cutawayShell: THREE.Group;
+  tvGroup?: THREE.Group;
+  tvScreenTexture?: THREE.DataTexture;
+} {
   const { wallColor, roofMat, hasRooftopAntenna, hasInterior = false, mats } = options;
   const group = new THREE.Group();
   const cutawayShell = new THREE.Group();
+  let tvGroup: THREE.Group | undefined;
+  let tvScreenTexture: THREE.DataTexture | undefined;
 
   const wallMat = new THREE.MeshStandardMaterial({
     color: wallColor,
@@ -683,24 +690,68 @@ export function createNeighborhoodHouse(options: {
 
     // Sofa + coffee table + indoor Home Radio + listener
     const sofa = new THREE.Mesh(
-      createRoundedBoxGeometry(2.1, 0.75, 0.9, 0.14),
+      createRoundedBoxGeometry(2.0, 0.75, 0.9, 0.14),
       new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.7 })
     );
-    sofa.position.set(-0.9, 0.3, -1.1);
-    const table = new THREE.Mesh(createRoundedBoxGeometry(1.2, 0.5, 0.8, 0.08), mats.woodMat);
-    table.position.set(1.2, 0.3, -0.5);
+    sofa.position.set(-1.1, 0.3, -1.1);
+    const table = new THREE.Mesh(createRoundedBoxGeometry(1.1, 0.5, 0.8, 0.08), mats.woodMat);
+    table.position.set(0.35, 0.3, -0.3);
     const indoorRadio = createPortableRadioProp(0xf59e0b, mats);
-    indoorRadio.group.scale.setScalar(0.55);
-    indoorRadio.group.position.set(1.2, 0.82, -0.5);
+    indoorRadio.group.scale.setScalar(0.52);
+    indoorRadio.group.position.set(0.35, 0.82, -0.3);
     const resident = createToyCharacter({
       shirtColor: 0xec4899,
       pantsColor: 0x1e293b,
       holdingItem: 'none',
       mats,
     });
-    resident.group.position.set(-0.8, 0.35, -0.5);
+    resident.group.position.set(-1.05, 0.35, -0.45);
 
-    group.add(floor, backWall, sofa, table, indoorRadio.group, resident.group);
+    // Living Room Analog TV Console (VSB Receiver: rx-tv)
+    tvGroup = new THREE.Group();
+    tvGroup.position.set(1.55, 0.3, -1.45);
+    tvGroup.rotation.y = -0.38;
+
+    const tvStand = new THREE.Mesh(createRoundedBoxGeometry(1.3, 0.55, 0.75, 0.08), mats.woodMat);
+    tvStand.position.y = 0.0;
+    const tvCabinet = new THREE.Mesh(
+      createRoundedBoxGeometry(1.15, 0.88, 0.62, 0.1),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.48, metalness: 0.2 })
+    );
+    tvCabinet.position.y = 0.58;
+    tvCabinet.castShadow = true;
+
+    const initialRgba = new Uint8Array(64 * 48 * 4);
+    for (let i = 0; i < 64 * 48; i++) {
+      initialRgba[i * 4] = 180;
+      initialRgba[i * 4 + 1] = 200;
+      initialRgba[i * 4 + 2] = 220;
+      initialRgba[i * 4 + 3] = 255;
+    }
+    tvScreenTexture = new THREE.DataTexture(initialRgba, 64, 48, THREE.RGBAFormat);
+    tvScreenTexture.flipY = true;
+    tvScreenTexture.magFilter = THREE.LinearFilter;
+    tvScreenTexture.needsUpdate = true;
+
+    const tvScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.88, 0.66),
+      new THREE.MeshBasicMaterial({ map: tvScreenTexture })
+    );
+    tvScreen.position.set(0, 1.02, 0.32);
+
+    const rabbitEarL = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.02, 0.52, 6),
+      mats.brushedAlumMat
+    );
+    rabbitEarL.position.set(-0.18, 1.66, 0);
+    rabbitEarL.rotation.z = 0.38;
+    const rabbitEarR = rabbitEarL.clone();
+    rabbitEarR.position.x = 0.18;
+    rabbitEarR.rotation.z = -0.38;
+
+    tvGroup.add(tvStand, tvCabinet, tvScreen, rabbitEarL, rabbitEarR);
+
+    group.add(floor, backWall, sofa, table, indoorRadio.group, resident.group, tvGroup);
 
     // Exterior shell (walls & roof hidden when inside living room)
     const frontWall = new THREE.Mesh(new THREE.BoxGeometry(5.0, 2.9, 0.25), wallMat);
@@ -762,7 +813,7 @@ export function createNeighborhoodHouse(options: {
     }
   }
 
-  return { group, cutawayShell };
+  return { group, cutawayShell, tvGroup, tvScreenTexture };
 }
 
 /**
@@ -1016,147 +1067,329 @@ export function createReceiverXrayRig(mats: ValleyMaterialLibrary): ReceiverXray
 }
 
 /**
- * Builds the Digital District Cellular Base Station Tower & Tech Hub.
+ * Amateur Radio HF Station (tx-amateur) — enterable shack with SSB transceiver,
+ * desk mic, animated operator, and rooftop Yagi/dipole mast.
  */
-export function createCellularTower(mats: ValleyMaterialLibrary): THREE.Group {
-  const group = new THREE.Group();
-
-  const shelter = new THREE.Mesh(
-    createRoundedBoxGeometry(4.8, 3.0, 4.2, 0.2),
-    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.55, metalness: 0.1 })
-  );
-  shelter.position.set(-3.2, 0, 0);
-  shelter.castShadow = true;
-  group.add(shelter);
-
-  const mast = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.24, 0.42, 13.5, 12),
-    mats.brushedAlumMat
-  );
-  mast.position.set(0, 6.75, 0);
-  mast.castShadow = true;
-  group.add(mast);
-
-  const platform = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.15, 0.9, 0.35, 12),
-    mats.darkSteelMat
-  );
-  platform.position.y = 12.2;
-  group.add(platform);
-
-  const panelGeo = new THREE.BoxGeometry(0.45, 1.85, 0.22);
-  for (let i = 0; i < 3; i++) {
-    const angle = (i * Math.PI * 2) / 3;
-    const panel = new THREE.Mesh(panelGeo, mats.whiteTrimMat);
-    panel.position.set(Math.cos(angle) * 1.05, 12.7, Math.sin(angle) * 1.05);
-    panel.rotation.y = -angle + Math.PI / 2;
-    panel.castShadow = true;
-    group.add(panel);
-  }
-
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), mats.ledGreenMat);
-  beacon.position.y = 13.85;
-  group.add(beacon);
-
-  return group;
-}
-
-/**
- * Satellite Ground Station with rotatable parabolic dish.
- */
-export function createSatelliteGroundStation(mats: ValleyMaterialLibrary): {
+export function createAmateurRadioStation(mats: ValleyMaterialLibrary): {
   group: THREE.Group;
-  dishPivot: THREE.Group;
+  cutawayWalls: THREE.Group;
+  operator: CharacterHandles;
+  beaconMesh: THREE.Mesh;
 } {
   const group = new THREE.Group();
 
-  const controlRoom = new THREE.Mesh(
-    createRoundedBoxGeometry(4.4, 2.5, 3.6, 0.2),
-    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 })
-  );
-  controlRoom.position.set(3.4, 0, 1.5);
-  controlRoom.castShadow = true;
-  group.add(controlRoom);
-
-  const pedestal = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.85, 1.25, 2.8, 16),
+  const plinth = new THREE.Mesh(
+    createRoundedBoxGeometry(7.6, 0.45, 6.2, 0.16),
     mats.darkSteelMat
   );
-  pedestal.position.y = 1.4;
-  pedestal.castShadow = true;
-  group.add(pedestal);
+  plinth.receiveShadow = true;
+  group.add(plinth);
 
-  const dishPivot = new THREE.Group();
-  dishPivot.position.y = 2.95;
-
-  const pts: THREE.Vector2[] = [];
-  for (let i = 0; i <= 12; i++) {
-    const r = (i / 12) * 2.3;
-    const y = 0.28 * r * r;
-    pts.push(new THREE.Vector2(r, y));
-  }
-  const dishGeo = new THREE.LatheGeometry(pts, 28);
-  const dishMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    roughness: 0.28,
-    metalness: 0.35,
-    side: THREE.DoubleSide,
-  });
-  const dishMesh = new THREE.Mesh(dishGeo, dishMat);
-  dishMesh.rotation.x = Math.PI / 4;
-  dishMesh.castShadow = true;
-
-  const feedHorn = new THREE.Mesh(
-    new THREE.ConeGeometry(0.22, 0.55, 12),
-    mats.copperMat
+  const woodFloor = new THREE.Mesh(
+    new THREE.BoxGeometry(7.0, 0.12, 5.6),
+    mats.woodMat
   );
-  feedHorn.position.set(0, 1.55, 1.55);
-  feedHorn.rotation.x = -Math.PI * 0.75;
+  woodFloor.position.y = 0.48;
+  group.add(woodFloor);
 
-  const boom = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.05, 0.05, 1.9, 8),
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 });
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(7.0, 3.2, 0.28), wallMat);
+  backWall.position.set(0, 2.05, -2.75);
+  backWall.castShadow = true;
+  group.add(backWall);
+
+  // QSL / Band Map on back wall
+  const mapBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(2.6, 1.25, 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.5 })
+  );
+  mapBoard.position.set(0, 2.35, -2.56);
+  group.add(mapBoard);
+
+  // Shack Operating Desk + HF SSB Transceiver + Desk Mic
+  const desk = new THREE.Mesh(createRoundedBoxGeometry(3.8, 0.85, 1.3, 0.1), mats.woodMat);
+  desk.position.set(0, 0.54, -1.2);
+  const rigBody = new THREE.Mesh(
+    createRoundedBoxGeometry(1.5, 0.68, 0.82, 0.08),
     mats.darkSteelMat
   );
-  boom.position.set(0, 0.85, 0.85);
-  boom.rotation.x = Math.PI / 4;
-
-  dishPivot.add(dishMesh, feedHorn, boom);
-  group.add(dishPivot);
-
-  return { group, dishPivot };
-}
-
-export function createOrbitingSatellite(mats: ValleyMaterialLibrary): THREE.Group {
-  const sat = new THREE.Group();
-
-  const bus = new THREE.Mesh(createRoundedBoxGeometry(1.8, 1.6, 1.8, 0.16), mats.copperMat);
-
-  const solarMat = new THREE.MeshStandardMaterial({
-    color: 0x1d4ed8,
-    roughness: 0.2,
-    metalness: 0.65,
-  });
-  const wingL = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 1.4), solarMat);
-  wingL.position.x = -3.2;
-  const wingR = wingL.clone();
-  wingR.position.x = 3.2;
-
-  const dish = new THREE.Mesh(
-    new THREE.ConeGeometry(0.75, 0.45, 16, 1, true),
+  rigBody.position.set(-0.4, 1.38, -1.25);
+  const rigDial = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.75, 0.3),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+  );
+  rigDial.position.set(-0.5, 1.72, -0.83);
+  const vfoKnob = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.11, 0.11, 0.14, 14),
     mats.brushedAlumMat
   );
-  dish.position.y = -1.0;
+  vfoKnob.rotation.x = Math.PI / 2;
+  vfoKnob.position.set(0.08, 1.68, -0.82);
 
-  sat.add(bus, wingL, wingR, dish);
-  return sat;
+  const deskMic = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.04, 0.1, 0.45, 10),
+    mats.brushedAlumMat
+  );
+  deskMic.position.set(0.95, 1.6, -1.05);
+  group.add(desk, rigBody, rigDial, vfoKnob, deskMic);
+
+  const operator = createToyCharacter({
+    shirtColor: 0x0d9488,
+    pantsColor: 0x1e293b,
+    hatColor: 0xf59e0b,
+    hasHeadphones: true,
+    mats,
+  });
+  operator.group.position.set(0.2, 0.54, -0.15);
+  operator.group.rotation.y = Math.PI;
+  group.add(operator.group);
+
+  // Cutaway shell
+  const cutawayWalls = new THREE.Group();
+  const leftW = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.2, 5.8), wallMat);
+  leftW.position.set(-3.45, 2.05, 0);
+  const rightW = leftW.clone();
+  rightW.position.x = 3.45;
+  const frontBottom = new THREE.Mesh(new THREE.BoxGeometry(7.0, 1.0, 0.28), wallMat);
+  frontBottom.position.set(0, 0.95, 2.75);
+  const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.8, 0.12), mats.glassMat);
+  frontGlass.position.set(0, 2.35, 2.75);
+  const roof = new THREE.Mesh(
+    createRoundedBoxGeometry(7.8, 0.5, 6.4, 0.2),
+    mats.roofAmberMat
+  );
+  roof.position.y = 3.65;
+  roof.castShadow = true;
+  cutawayWalls.add(leftW, rightW, frontBottom, frontGlass, roof);
+  group.add(cutawayWalls);
+
+  // Exterior HF Mast & Horizontal Beam (always visible!)
+  const mast = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.11, 0.16, 8.2, 10),
+    mats.brushedAlumMat
+  );
+  mast.position.set(2.8, 4.1, -1.8);
+  mast.castShadow = true;
+  const boom = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.05, 3.4, 8),
+    mats.copperMat
+  );
+  boom.rotation.z = Math.PI / 2;
+  boom.position.set(2.8, 7.6, -1.8);
+  const crossEl1 = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.035, 0.035, 2.6, 8),
+    mats.brushedAlumMat
+  );
+  crossEl1.rotation.x = Math.PI / 2;
+  crossEl1.position.set(1.5, 7.6, -1.8);
+  const crossEl2 = crossEl1.clone();
+  crossEl2.position.x = 4.1;
+  const beaconMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.18, 10, 10),
+    mats.ledGreenMat.clone()
+  );
+  beaconMesh.position.set(2.8, 8.35, -1.8);
+  group.add(mast, boom, crossEl1, crossEl2, beaconMesh);
+
+  return { group, cutawayWalls, operator, beaconMesh };
 }
 
 /**
- * Engineering Laboratory building with cutaway interior instruments.
+ * Analog Television Broadcast Studio (tx-tv) — enterable VSB TV studio with
+ * presenter, camera operator, TV camera on tripod, live studio monitor texture,
+ * VSB exciter rack, and rooftop VHF TV broadcast mast.
+ */
+export function createAnalogTvStudio(mats: ValleyMaterialLibrary): {
+  group: THREE.Group;
+  cutawayWalls: THREE.Group;
+  presenter: CharacterHandles;
+  cameraOp: CharacterHandles;
+  studioMonitorTex: THREE.DataTexture;
+  beaconMesh: THREE.Mesh;
+} {
+  const group = new THREE.Group();
+
+  const plinth = new THREE.Mesh(
+    createRoundedBoxGeometry(9.6, 0.45, 7.6, 0.18),
+    mats.darkSteelMat
+  );
+  plinth.receiveShadow = true;
+  group.add(plinth);
+
+  const stageFloor = new THREE.Mesh(
+    new THREE.BoxGeometry(8.8, 0.12, 6.8),
+    new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.72 })
+  );
+  stageFloor.position.y = 0.48;
+  group.add(stageFloor);
+
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.58 });
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(9.0, 3.8, 0.3), wallMat);
+  backWall.position.set(0, 2.35, -3.4);
+  backWall.castShadow = true;
+  group.add(backWall);
+
+  // Live Studio Program Monitor showing source test pattern
+  const studioRgba = new Uint8Array(64 * 48 * 4);
+  for (let i = 0; i < 64 * 48; i++) {
+    studioRgba[i * 4] = 200;
+    studioRgba[i * 4 + 1] = 200;
+    studioRgba[i * 4 + 2] = 200;
+    studioRgba[i * 4 + 3] = 255;
+  }
+  const studioMonitorTex = new THREE.DataTexture(studioRgba, 64, 48, THREE.RGBAFormat);
+  studioMonitorTex.flipY = true;
+  studioMonitorTex.magFilter = THREE.LinearFilter;
+  studioMonitorTex.needsUpdate = true;
+
+  const monitorFrame = new THREE.Mesh(
+    createRoundedBoxGeometry(2.3, 1.75, 0.18, 0.08),
+    mats.darkSteelMat
+  );
+  monitorFrame.position.set(-1.3, 1.55, -3.15);
+  const monitorScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.9, 1.42),
+    new THREE.MeshBasicMaterial({ map: studioMonitorTex })
+  );
+  monitorScreen.position.set(-1.3, 2.42, -3.04);
+  group.add(monitorFrame, monitorScreen);
+
+  // Anchor Desk + Presenter
+  const anchorDesk = new THREE.Mesh(
+    createRoundedBoxGeometry(2.3, 0.9, 1.0, 0.1),
+    mats.roofBlueMat
+  );
+  anchorDesk.position.set(-1.3, 0.54, -1.35);
+  const presenter = createToyCharacter({
+    shirtColor: 0xe11d48,
+    pantsColor: 0x0f172a,
+    hairColor: 0x1e293b,
+    mats,
+  });
+  presenter.group.position.set(-1.3, 0.54, -2.2);
+  group.add(anchorDesk, presenter.group);
+
+  // TV Camera on Tripod + Camera Operator
+  const tripod = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.35, 1.45, 8),
+    mats.darkSteelMat
+  );
+  tripod.position.set(-1.0, 1.25, 1.05);
+  const camBody = new THREE.Mesh(
+    createRoundedBoxGeometry(0.65, 0.52, 0.95, 0.08),
+    mats.darkSteelMat
+  );
+  camBody.position.set(-1.0, 1.98, 1.05);
+  const camLens = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.18, 0.45, 12),
+    mats.brushedAlumMat
+  );
+  camLens.rotation.x = Math.PI / 2;
+  camLens.position.set(-1.0, 2.22, 0.42);
+  group.add(tripod, camBody, camLens);
+
+  const cameraOp = createToyCharacter({
+    shirtColor: 0x0284c7,
+    pantsColor: 0x334155,
+    hatColor: 0x1e293b,
+    hasHeadphones: true,
+    mats,
+  });
+  cameraOp.group.position.set(-1.0, 0.54, 1.95);
+  cameraOp.group.rotation.y = Math.PI;
+  group.add(cameraOp.group);
+
+  // VSB Filter & Analog TV Exciter Rack (right side of studio)
+  const vsbRack = new THREE.Mesh(
+    createRoundedBoxGeometry(2.1, 2.8, 1.15, 0.1),
+    mats.darkSteelMat
+  );
+  vsbRack.position.set(2.6, 0.54, -2.0);
+  const vsbScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.5, 0.72),
+    new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+  );
+  vsbScreen.position.set(2.6, 2.35, -1.4);
+  group.add(vsbRack, vsbScreen);
+
+  // Cutaway Walls
+  const cutawayWalls = new THREE.Group();
+  const leftW = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3.8, 7.0), wallMat);
+  leftW.position.set(-4.45, 2.35, 0);
+  const rightW = leftW.clone();
+  rightW.position.x = 4.45;
+  const frontB = new THREE.Mesh(new THREE.BoxGeometry(9.0, 1.1, 0.3), wallMat);
+  frontB.position.set(0, 1.0, 3.4);
+  const frontG = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.1, 0.12), mats.glassMat);
+  frontG.position.set(0, 2.6, 3.4);
+  const roof = new THREE.Mesh(
+    createRoundedBoxGeometry(9.8, 0.55, 7.8, 0.22),
+    mats.roofBlueMat
+  );
+  roof.position.y = 4.25;
+  roof.castShadow = true;
+  cutawayWalls.add(leftW, rightW, frontB, frontG, roof);
+  group.add(cutawayWalls);
+
+  // Exterior VHF TV Broadcast Mast
+  const tvMast = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.24, 11.4, 10),
+    mats.whiteTrimMat
+  );
+  tvMast.position.set(3.4, 5.7, -2.0);
+  tvMast.castShadow = true;
+  const batwing1 = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 0.55, 0.12),
+    mats.copperMat
+  );
+  batwing1.position.set(3.4, 10.2, -2.0);
+  const batwing2 = batwing1.clone();
+  batwing2.rotation.y = Math.PI / 2;
+  batwing2.position.y = 9.4;
+  const beaconMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.22, 10, 10),
+    mats.beaconRedMat.clone()
+  );
+  beaconMesh.position.set(3.4, 11.6, -2.0);
+  group.add(tvMast, batwing1, batwing2, beaconMesh);
+
+  return { group, cutawayWalls, presenter, cameraOp, studioMonitorTex, beaconMesh };
+}
+
+/**
+ * Stylized street lamp for Signal Valley sidewalks.
+ */
+export function createStreetLight(mats: ValleyMaterialLibrary): THREE.Group {
+  const lamp = new THREE.Group();
+  const post = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.12, 3.8, 8),
+    mats.darkSteelMat
+  );
+  post.position.y = 1.9;
+  post.castShadow = true;
+  const arm = new THREE.Mesh(
+    new THREE.BoxGeometry(0.85, 0.1, 0.1),
+    mats.darkSteelMat
+  );
+  arm.position.set(0.38, 3.75, 0);
+  const bulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.18, 10, 10),
+    new THREE.MeshBasicMaterial({ color: 0xfef08a })
+  );
+  bulb.position.set(0.75, 3.62, 0);
+  lamp.add(post, arm, bulb);
+  return lamp;
+}
+
+/**
+ * Engineering Laboratory building with cutaway interior instruments, animated
+ * lab engineer, and DSB-SC balanced modulator bench exciter.
  */
 export function createEngineeringLabBuilding(mats: ValleyMaterialLibrary): {
   group: THREE.Group;
   cutawayWalls: THREE.Group;
+  engineer: CharacterHandles;
+  dsbExciterGroup: THREE.Group;
 } {
   const group = new THREE.Group();
 
@@ -1198,12 +1431,30 @@ export function createEngineeringLabBuilding(mats: ValleyMaterialLibrary): {
   );
   specScreen.position.set(0.5, 1.85, -1.12);
 
+  // Clickable DSB-SC Balanced Modulator Bench Exciter ('tx-lab-dsb')
+  const dsbExciterGroup = new THREE.Group();
   const funcGen = new THREE.Mesh(
-    createRoundedBoxGeometry(1.2, 0.7, 0.85, 0.08),
+    createRoundedBoxGeometry(1.4, 0.85, 0.9, 0.08),
     mats.roofAmberMat
   );
-  funcGen.position.set(2.2, 1.35, -1.6);
-  group.add(scopeBody, scopeScreen, specBody, specScreen, funcGen);
+  funcGen.position.set(2.3, 1.35, -1.6);
+  const labMast = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.06, 0.09, 4.6, 8),
+    mats.copperMat
+  );
+  labMast.position.set(3.4, 4.6, -1.6);
+  dsbExciterGroup.add(funcGen, labMast);
+
+  const engineer = createToyCharacter({
+    shirtColor: 0x0284c7,
+    pantsColor: 0x1e293b,
+    hatColor: 0x10b981,
+    mats,
+  });
+  engineer.group.position.set(0.5, 0.45, -0.15);
+  engineer.group.rotation.y = Math.PI;
+
+  group.add(scopeBody, scopeScreen, specBody, specScreen, dsbExciterGroup, engineer.group);
 
   const cutawayWalls = new THREE.Group();
   const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.2, 0.14), mats.glassMat);
@@ -1220,7 +1471,7 @@ export function createEngineeringLabBuilding(mats: ValleyMaterialLibrary): {
   cutawayWalls.add(frontGlass, frontBase, roof);
   group.add(cutawayWalls);
 
-  return { group, cutawayWalls };
+  return { group, cutawayWalls, engineer, dsbExciterGroup };
 }
 
 /**
