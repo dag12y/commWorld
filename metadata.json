@@ -1,0 +1,6 @@
+{
+  "name": "CommWorld — Signal Valley 3D Simulator",
+  "description": "Interactive 3D educational communication systems simulator where engineering students explore radio broadcasting, modulation, propagation, digital links, and signal analysis in Signal Valley.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1234 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { evaluateLinkBudget } from '../engine/channel';
+import { groundHeightAt } from '../engine/terrain';
+import { DISTRICT_CAMERA_PRESETS, useCommStore } from '../store/useCommStore';
+import { createValleyMaterials } from './materials';
+import {
+  CharacterHandles,
+  createCellularTower,
+  createEngineeringLabBuilding,
+  createMiniCar,
+  createNeighborhoodHouse,
+  createOrbitingSatellite,
+  createPortableRadioProp,
+  createRadioStationFacility,
+  createSatelliteGroundStation,
+  createSignalValleyTerrain,
+  createToyCharacter,
+  tagInteractiveObject,
+} from './models';
+import {
+  createRadiationPatternMesh,
+  createWavefrontShellMaterial,
+  updateCoverageHeatmapCanvas,
+} from './signalVisuals';
+
+// Pre-allocated scratch math helpers (zero GC inside animation loop)
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+
+interface WaveRingEntry {
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  phaseOffset: number;
+  txId: string;
+}
+
+export const SignalValleyCanvas: React.FC = () => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [hoveredLabel, setHoveredLabel] = useState<{
+    text: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [webglError, setWebglError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    // 1. Software WebGL detection from GPU renderer string (never user agent)
+    const isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglError('WebGL rendering is unavailable in this browser context.');
+      return;
+    }
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+    renderer.setSize(width, height);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const canvasEl = renderer.domElement;
+    canvasEl.style.display = 'block';
+    canvasEl.style.width = '100%';
+    canvasEl.style.height = '100%';
+    container.appendChild(canvasEl);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglError('WebGL context lost. Reload to restore 3D view.');
+    };
+    canvasEl.addEventListener('webglcontextlost', onContextLost);
+
+    // 2. Scene, Camera, Environment, Fog, Lighting
+    const scene = new THREE.Scene();
+    const initialTheme = useCommStore.getState().theme;
+    const daySky = new THREE.Color(0xd7ecff);
+    const nightSky = new THREE.Color(0x0b1324);
+    scene.background = initialTheme === 'dark' ? nightSky.clone() : daySky.clone();
+    scene.fog = new THREE.FogExp2(
+      initialTheme === 'dark' ? 0x0b1324 : 0xd7ecff,
+      0.0046
+    );
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    pmremGenerator.dispose();
+
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.5, 420);
+    const overview = DISTRICT_CAMERA_PRESETS.overview;
+    camera.position.set(...overview.position);
+
+    const controls = new OrbitControls(camera, canvasEl);
+    controls.target.set(...overview.target);
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 8;
+    controls.maxDistance = 135;
+    controls.maxPolarAngle = Math.PI * 0.475;
+
+    // 3-point lighting rig (warm key + cool hemisphere fill + rim)
+    const hemiLight = new THREE.HemisphereLight(0xa5d8ff, 0x4d7c0f, 0.72);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff4de, 1.55);
+    sunLight.position.set(48, 68, 38);
+    sunLight.castShadow = !isSoftwareGl;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.left = -65;
+    sunLight.shadow.camera.right = 65;
+    sunLight.shadow.camera.top = 65;
+    sunLight.shadow.camera.bottom = -65;
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = 170;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.02;
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.45);
+    rimLight.position.set(-45, 28, -42);
+    scene.add(rimLight);
+
+    // 3. Materials & Terrain
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const mats = createValleyMaterials(maxAniso, isSoftwareGl);
+    const terrainMesh = createSignalValleyTerrain(mats);
+    scene.add(terrainMesh);
+
+    // 4. Curved Road Loop & Pedestrian Paths
+    const roadCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(-24, 0.08, -8),
+        new THREE.Vector3(-2, 0.08, -11),
+        new THREE.Vector3(24, 0.08, -6),
+        new THREE.Vector3(28, 0.08, 16),
+        new THREE.Vector3(8, 0.08, 29),
+        new THREE.Vector3(-18, 0.08, 22),
+        new THREE.Vector3(-28, 0.08, 6),
+      ],
+      true
+    );
+    // Ribbon road via Extrude / flat Tube flattened on Y
+    const roadPoints = roadCurve.getPoints(96);
+    const roadWidth = 3.2;
+    const roadVerts: number[] = [];
+    const roadUvs: number[] = [];
+    const roadIndices: number[] = [];
+    for (let i = 0; i < roadPoints.length; i++) {
+      const p = roadPoints[i];
+      const next = roadPoints[(i + 1) % roadPoints.length];
+      const tang = _v1.subVectors(next, p).normalize();
+      const side = _v2.set(-tang.z, 0, tang.x).multiplyScalar(roadWidth / 2);
+      const yL = groundHeightAt(p.x - side.x, p.z - side.z) + 0.09;
+      const yR = groundHeightAt(p.x + side.x, p.z + side.z) + 0.09;
+      roadVerts.push(p.x - side.x, yL, p.z - side.z);
+      roadVerts.push(p.x + side.x, yR, p.z + side.z);
+      const u = i / (roadPoints.length - 1);
+      roadUvs.push(u, 0, u, 1);
+      if (i < roadPoints.length - 1) {
+        const baseIdx = i * 2;
+        roadIndices.push(baseIdx, baseIdx + 1, baseIdx + 2);
+        roadIndices.push(baseIdx + 1, baseIdx + 3, baseIdx + 2);
+      }
+    }
+    const roadGeo = new THREE.BufferGeometry();
+    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadVerts, 3));
+    roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUvs, 2));
+    roadGeo.setIndex(roadIndices);
+    roadGeo.computeVertexNormals();
+    const roadMesh = new THREE.Mesh(roadGeo, mats.roadMat);
+    roadMesh.receiveShadow = true;
+    scene.add(roadMesh);
+
+    // Park pedestrian plaza circle
+    const parkPlaza = new THREE.Mesh(
+      new THREE.CylinderGeometry(7.2, 7.4, 0.14, 28),
+      mats.pathMat
+    );
+    parkPlaza.position.set(-4, groundHeightAt(-4, 20) + 0.05, 20);
+    parkPlaza.receiveShadow = true;
+    scene.add(parkPlaza);
+
+    // 5. Districts & Interactive Communication Infrastructure
+    const interactives: THREE.Object3D[] = [];
+
+    // A. Radio Broadcasting Station (-26, -18)
+    const radioFacility = createRadioStationFacility(mats);
+    radioFacility.group.position.set(-26, groundHeightAt(-26, -18), -18);
+    tagInteractiveObject(
+      radioFacility.group,
+      'tx-radio',
+      'Signal Valley Broadcast Station (TX)',
+      'tx'
+    );
+    scene.add(radioFacility.group);
+    interactives.push(radioFacility.group);
+
+    // B. Residential Neighborhood Houses
+    const house1 = createNeighborhoodHouse({
+      wallColor: 0xfef3c7,
+      roofMat: mats.roofRedMat,
+      hasRooftopAntenna: true,
+      mats,
+    });
+    house1.position.set(-4, groundHeightAt(-4, -20), -20);
+    scene.add(house1);
+
+    const house2 = createNeighborhoodHouse({
+      wallColor: 0xdbeafe,
+      roofMat: mats.roofBlueMat,
+      hasRooftopAntenna: true,
+      mats,
+    });
+    house2.position.set(10, groundHeightAt(10, -22), -22);
+    tagInteractiveObject(house2, 'rx-home', 'Maple Street Home Receiver (RX)', 'rx');
+    scene.add(house2);
+    interactives.push(house2);
+
+    const house3 = createNeighborhoodHouse({
+      wallColor: 0xdcfce7,
+      roofMat: mats.roofAmberMat,
+      hasRooftopAntenna: true,
+      mats,
+    });
+    house3.position.set(22, groundHeightAt(22, -14), -14);
+    house3.rotation.y = -0.35;
+    scene.add(house3);
+
+    // Moving Car with Car Radio
+    const car = createMiniCar(0xef4444, mats);
+    tagInteractiveObject(car.group, 'rx-car', 'Valley Cruiser Car Radio (RX)', 'rx');
+    scene.add(car.group);
+    interactives.push(car.group);
+
+    // C. Community Park Portable Radio + Benches + People
+    const parkRadio = createPortableRadioProp(0xf59e0b, mats);
+    parkRadio.group.position.set(-4, groundHeightAt(-4, 20), 20);
+    tagInteractiveObject(
+      parkRadio.group,
+      'rx-park',
+      'Park Portable Radio (RX — Movable)',
+      'rx'
+    );
+    scene.add(parkRadio.group);
+    interactives.push(parkRadio.group);
+
+    // Park benches
+    for (let b = 0; b < 3; b++) {
+      const ang = (b * Math.PI * 2) / 3 + 0.4;
+      const bx = -4 + Math.cos(ang) * 5.8;
+      const bz = 20 + Math.sin(ang) * 5.8;
+      const benchGroup = new THREE.Group();
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.7), mats.woodMat);
+      seat.position.y = 0.52;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.5, 0.12), mats.woodMat);
+      back.position.set(0, 0.85, -0.3);
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.52, 0.65), mats.darkSteelMat);
+      legL.position.set(-0.85, 0.26, 0);
+      const legR = legL.clone();
+      legR.position.x = 0.85;
+      benchGroup.add(seat, back, legL, legR);
+      benchGroup.position.set(bx, groundHeightAt(bx, bz), bz);
+      benchGroup.lookAt(-4, groundHeightAt(-4, 20), 20);
+      scene.add(benchGroup);
+    }
+
+    // D. Mountain & Rural Cabin Receiver (43, -10) behind East Mountain Peak
+    const ruralCabin = createNeighborhoodHouse({
+      wallColor: 0xfde68a,
+      roofMat: mats.woodMat,
+      hasRooftopAntenna: true,
+      mats,
+    });
+    ruralCabin.scale.setScalar(0.85);
+    ruralCabin.position.set(43, groundHeightAt(43, -10), -10);
+    ruralCabin.rotation.y = -0.7;
+    tagInteractiveObject(
+      ruralCabin,
+      'rx-mountain',
+      'Mountain Cabin Remote Receiver (RX)',
+      'rx'
+    );
+    scene.add(ruralCabin);
+    interactives.push(ruralCabin);
+
+    // E. Digital Communication District (-34, 28) & Mobile Phone User (-24, 24)
+    const cellTower = createCellularTower(mats);
+    cellTower.position.set(-34, groundHeightAt(-34, 28), 28);
+    tagInteractiveObject(
+      cellTower,
+      'tx-cell',
+      'Digital District Cellular Tower (TX)',
+      'tx'
+    );
+    scene.add(cellTower);
+    interactives.push(cellTower);
+
+    const mobileListener = createToyCharacter({
+      shirtColor: 0x8b5cf6,
+      pantsColor: 0x334155,
+      hatColor: 0x0ea5e9,
+      holdingItem: 'phone',
+      mats,
+    });
+    mobileListener.group.position.set(-24, groundHeightAt(-24, 24), 24);
+    const mobileRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1.05, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.78,
+      })
+    );
+    mobileRing.rotation.x = -Math.PI / 2;
+    mobileRing.position.y = 0.06;
+    mobileListener.group.add(mobileRing);
+    tagInteractiveObject(
+      mobileListener.group,
+      'rx-mobile',
+      'Digital Mobile Handset (RX — Movable)',
+      'rx'
+    );
+    scene.add(mobileListener.group);
+    interactives.push(mobileListener.group);
+
+    // F. Satellite Ground Station (34, 34), Relay Dish (20, 32), and Orbiting Satellite
+    const satStation = createSatelliteGroundStation(mats);
+    satStation.group.position.set(34, groundHeightAt(34, 34), 34);
+    satStation.dishPivot.rotation.y = -Math.PI * 0.75;
+    tagInteractiveObject(
+      satStation.group,
+      'tx-sat',
+      'Satellite Ground Uplink Dish (TX)',
+      'tx'
+    );
+    scene.add(satStation.group);
+    interactives.push(satStation.group);
+
+    const satRelayDish = createSatelliteGroundStation(mats);
+    satRelayDish.group.scale.setScalar(0.75);
+    satRelayDish.group.position.set(20, groundHeightAt(20, 32), 32);
+    tagInteractiveObject(
+      satRelayDish.group,
+      'rx-sat-dish',
+      'Telemetry Relay Dish (RX)',
+      'rx'
+    );
+    scene.add(satRelayDish.group);
+    interactives.push(satRelayDish.group);
+
+    const orbitSat = createOrbitingSatellite(mats);
+    orbitSat.position.set(26, 36, 32);
+    scene.add(orbitSat);
+
+    // Uplink & Downlink beams between ground station, satellite, and relay dish
+    const uplinkGeo = new THREE.CylinderGeometry(0.18, 0.55, 1, 12, 1, true);
+    const uplinkMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.25,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const uplinkBeam = new THREE.Mesh(uplinkGeo, uplinkMat);
+    const downlinkBeam = new THREE.Mesh(uplinkGeo, uplinkMat.clone());
+    (downlinkBeam.material as THREE.MeshBasicMaterial).color.setHex(0x10b981);
+    scene.add(uplinkBeam, downlinkBeam);
+
+    // G. Engineering Laboratory (-16, 6)
+    const engLab = createEngineeringLabBuilding(mats);
+    engLab.group.position.set(-16, groundHeightAt(-16, 6), 6);
+    tagInteractiveObject(
+      engLab.group,
+      'engineering_lab',
+      'Engineering Laboratory (Instruments & Circuits)',
+      'building'
+    );
+    scene.add(engLab.group);
+    interactives.push(engLab.group);
+
+    // 6. Living Animated Toy Citizens (walkers, park listeners, neighborhood residents)
+    interface AnimatedCitizen {
+      handles: CharacterHandles;
+      mode: 'walk_circle' | 'idle_talk' | 'listen_radio' | 'sit';
+      centerX: number;
+      centerZ: number;
+      radius: number;
+      speed: number;
+      phase: number;
+    }
+
+    const citizens: AnimatedCitizen[] = [];
+    const citizenSpecs: Array<{
+      shirt: number;
+      pants: number;
+      mode: AnimatedCitizen['mode'];
+      cx: number;
+      cz: number;
+      r: number;
+      spd: number;
+      phase: number;
+      holding?: 'radio' | 'phone' | 'none';
+      hat?: number;
+    }> = [
+      { shirt: 0xef4444, pants: 0x1e3a8a, mode: 'walk_circle', cx: -4, cz: 20, r: 4.3, spd: 0.48, phase: 0, hat: 0xf59e0b },
+      { shirt: 0x10b981, pants: 0x334155, mode: 'walk_circle', cx: -4, cz: 20, r: 4.8, spd: -0.42, phase: 2.2 },
+      { shirt: 0xf59e0b, pants: 0x1e293b, mode: 'listen_radio', cx: -2.6, cz: 20.8, r: 0, spd: 0, phase: 0.5, holding: 'radio' },
+      { shirt: 0xec4899, pants: 0x312e81, mode: 'idle_talk', cx: 3.5, cz: -16.5, r: 0, spd: 0, phase: 1.1 },
+      { shirt: 0x06b6d4, pants: 0x1e293b, mode: 'idle_talk', cx: 4.8, cz: -16.2, r: 0, spd: 0, phase: 3.8 },
+      { shirt: 0x6366f1, pants: 0x334155, mode: 'walk_circle', cx: -28, cz: 25, r: 5.5, spd: 0.36, phase: 1.5, holding: 'phone' },
+      { shirt: 0x84cc16, pants: 0x1f2937, mode: 'idle_talk', cx: -14.5, cz: 11, r: 0, spd: 0, phase: 2.0 },
+    ];
+
+    for (const sp of citizenSpecs) {
+      const ch = createToyCharacter({
+        shirtColor: sp.shirt,
+        pantsColor: sp.pants,
+        hatColor: sp.hat,
+        holdingItem: sp.holding ?? 'none',
+        mats,
+      });
+      ch.group.position.set(sp.cx, groundHeightAt(sp.cx, sp.cz), sp.cz);
+      scene.add(ch.group);
+      citizens.push({
+        handles: ch,
+        mode: sp.mode,
+        centerX: sp.cx,
+        centerZ: sp.cz,
+        radius: sp.r,
+        speed: sp.spd,
+        phase: sp.phase,
+      });
+    }
+
+    // 7. Instanced Trees (>45) & Bushes (>40) for high performance
+    const treePositions: Array<{ x: number; z: number; scale: number; rot: number }> = [];
+    for (let i = 0; i < 64; i++) {
+      const angle = i * 2.39996; // Golden angle scatter
+      const rad = 14 + ((i * 7.3) % 52);
+      const tx = Math.cos(angle) * rad;
+      const tz = Math.sin(angle) * rad;
+      // Avoid placing trees directly on buildings or central park plaza
+      const nearStation = Math.hypot(tx + 26, tz + 18) < 9;
+      const nearPlaza = Math.hypot(tx + 4, tz - 20) < 8.5;
+      const nearLab = Math.hypot(tx + 16, tz - 6) < 7.5;
+      const nearCell = Math.hypot(tx + 34, tz - 28) < 7;
+      const nearSat = Math.hypot(tx - 34, tz - 34) < 7;
+      const nearHouses = Math.hypot(tx - 6, tz + 19) < 15;
+      if (nearStation || nearPlaza || nearLab || nearCell || nearSat || nearHouses) {
+        continue;
+      }
+      treePositions.push({
+        x: tx,
+        z: tz,
+        scale: 0.85 + ((i * 17) % 10) * 0.035,
+        rot: (i * 1.1) % (Math.PI * 2),
+      });
+    }
+
+    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.34, 2.0, 8);
+    trunkGeo.translate(0, 1.0, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7c4a2d, roughness: 0.9 });
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treePositions.length);
+    trunkInst.castShadow = !isSoftwareGl;
+
+    const canopyGeo = new THREE.ConeGeometry(1.45, 3.2, 8);
+    canopyGeo.translate(0, 3.2, 0);
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x3f9c4b, roughness: 0.78 });
+    const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, treePositions.length);
+    canopyInst.castShadow = !isSoftwareGl;
+
+    treePositions.forEach((tp, idx) => {
+      const y = groundHeightAt(tp.x, tp.z);
+      _dummy.position.set(tp.x, y, tp.z);
+      _dummy.rotation.set(0, tp.rot, 0);
+      _dummy.scale.setScalar(tp.scale);
+      _dummy.updateMatrix();
+      trunkInst.setMatrixAt(idx, _dummy.matrix);
+      canopyInst.setMatrixAt(idx, _dummy.matrix);
+      _color.setHSL(0.32 + (idx % 5) * 0.015, 0.52, 0.38 + (idx % 3) * 0.04);
+      canopyInst.setColorAt(idx, _color);
+    });
+    trunkInst.computeBoundingSphere();
+    canopyInst.computeBoundingSphere();
+    scene.add(trunkInst, canopyInst);
+
+    // Instanced colorful flower bushes (>35)
+    const bushGeo = new THREE.DodecahedronGeometry(0.55, 1);
+    bushGeo.translate(0, 0.4, 0);
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+    const bushCount = 42;
+    const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
+    const bushPalette = [0xf43f5e, 0xf59e0b, 0x3b82f6, 0xec4899, 0x22c55e];
+    for (let i = 0; i < bushCount; i++) {
+      const ang = (i / bushCount) * Math.PI * 2;
+      const ringR = i < 16 ? 7.6 : 12 + (i % 7) * 5;
+      const bx = (i < 16 ? -4 : 0) + Math.cos(ang) * ringR;
+      const bz = (i < 16 ? 20 : 0) + Math.sin(ang) * ringR;
+      _dummy.position.set(bx, groundHeightAt(bx, bz), bz);
+      _dummy.scale.setScalar(0.85 + (i % 4) * 0.12);
+      _dummy.rotation.set(0, i, 0);
+      _dummy.updateMatrix();
+      bushInst.setMatrixAt(i, _dummy.matrix);
+      _color.setHex(bushPalette[i % bushPalette.length]);
+      bushInst.setColorAt(i, _color);
+    }
+    bushInst.computeBoundingSphere();
+    scene.add(bushInst);
+
+    // Fluffy stylized drifting clouds
+    const clouds: THREE.Group[] = [];
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.9,
+      metalness: 0.0,
+    });
+    for (let c = 0; c < 6; c++) {
+      const cg = new THREE.Group();
+      for (let p = 0; p < 4; p++) {
+        const puff = new THREE.Mesh(
+          new THREE.SphereGeometry(2.0 + (p % 2) * 0.9, 12, 10),
+          cloudMat
+        );
+        puff.position.set((p - 1.5) * 1.9, (p % 2) * 0.55, (p % 3) * 0.5);
+        puff.scale.y = 0.65;
+        cg.add(puff);
+      }
+      cg.position.set(-55 + c * 22, 34 + (c % 3) * 3.5, -42 + (c % 4) * 24);
+      scene.add(cg);
+      clouds.push(cg);
+    }
+
+    // 8. Signal Propagation Visuals (Wavefronts, Radiation Patterns, Coverage Heatmap, LOS Ray, Selection Ring)
+    const waveShellGeo = new THREE.SphereGeometry(1, 28, 18);
+    const waveRings: WaveRingEntry[] = [];
+    const txWaveColors: Record<string, number> = {
+      'tx-radio': 0x0ea5e9,
+      'tx-cell': 0x8b5cf6,
+      'tx-sat': 0xf59e0b,
+    };
+
+    for (const txId of ['tx-radio', 'tx-cell', 'tx-sat']) {
+      for (let r = 0; r < 4; r++) {
+        const mat = createWavefrontShellMaterial(txWaveColors[txId]);
+        const mesh = new THREE.Mesh(waveShellGeo, mat);
+        mesh.renderOrder = 2;
+        scene.add(mesh);
+        waveRings.push({ mesh, mat, phaseOffset: r / 4, txId });
+      }
+    }
+
+    const radPatternRadio = createRadiationPatternMesh(false);
+    const radPatternCell = createRadiationPatternMesh(false);
+    const radPatternSat = createRadiationPatternMesh(true);
+    scene.add(radPatternRadio, radPatternCell, radPatternSat);
+
+    // Ground Coverage Heatmap Canvas Plane
+    const heatmapCanvas = document.createElement('canvas');
+    heatmapCanvas.width = 48;
+    heatmapCanvas.height = 48;
+    const heatmapTex = new THREE.CanvasTexture(heatmapCanvas);
+    heatmapTex.colorSpace = THREE.SRGBColorSpace;
+    const heatmapGeo = new THREE.PlaneGeometry(136, 136, 36, 36);
+    heatmapGeo.rotateX(-Math.PI / 2);
+    // Drape heatmap subtly above terrain
+    const hmPos = heatmapGeo.attributes.position;
+    for (let i = 0; i < hmPos.count; i++) {
+      hmPos.setY(i, groundHeightAt(hmPos.getX(i), hmPos.getZ(i)) + 0.25);
+    }
+    heatmapGeo.computeVertexNormals();
+    const heatmapMesh = new THREE.Mesh(
+      heatmapGeo,
+      new THREE.MeshBasicMaterial({
+        map: heatmapTex,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      })
+    );
+    heatmapMesh.visible = false;
+    heatmapMesh.renderOrder = 1;
+    scene.add(heatmapMesh);
+
+    // Active Link Line-of-Sight Ray + Obstruction Marker
+    const losLineGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(),
+      new THREE.Vector3(0, 1, 0),
+    ]);
+    const losLineMat = new THREE.LineBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.9 });
+    const losLine = new THREE.Line(losLineGeo, losLineMat);
+    scene.add(losLine);
+
+    const obstructionMarker = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.95, 0),
+      new THREE.MeshBasicMaterial({ color: 0xef4444, wireframe: true })
+    );
+    obstructionMarker.visible = false;
+    scene.add(obstructionMarker);
+
+    // Distance Measurement Line & Markers
+    const measureLineGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(),
+      new THREE.Vector3(),
+    ]);
+    const measureLine = new THREE.Line(
+      measureLineGeo,
+      new THREE.LineBasicMaterial({ color: 0xf59e0b })
+    );
+    measureLine.visible = false;
+    const measurePinA = new THREE.Mesh(
+      new THREE.ConeGeometry(0.45, 1.4, 12),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3 })
+    );
+    measurePinA.rotation.x = Math.PI;
+    measurePinA.visible = false;
+    const measurePinB = measurePinA.clone();
+    scene.add(measureLine, measurePinA, measurePinB);
+
+    // Selection Highlight Ring
+    const selectionHalo = new THREE.Mesh(
+      new THREE.RingGeometry(1.6, 2.0, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x0284c7,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+      })
+    );
+    selectionHalo.rotation.x = -Math.PI / 2;
+    scene.add(selectionHalo);
+
+    // Pre-compile shaders on GPU
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+
+    // 9. Camera Preset Interpolation & Pointer Interaction
+    let activeCamAnim: {
+      pos: THREE.Vector3;
+      target: THREE.Vector3;
+    } | null = null;
+    let lastCamNonce = 0;
+
+    const cancelCamAnim = () => {
+      activeCamAnim = null;
+    };
+    controls.addEventListener('start', cancelCamAnim);
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    let pointerDownXY: [number, number] | null = null;
+    let draggingRxId: string | null = null;
+    let lastHoverCheck = 0;
+
+    const updateNdc = (ev: PointerEvent) => {
+      const rect = canvasEl.getBoundingClientRect();
+      pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    };
+
+    const onPointerDown = (ev: PointerEvent) => {
+      pointerDownXY = [ev.clientX, ev.clientY];
+      updateNdc(ev);
+      const state = useCommStore.getState();
+
+      if (state.activeTool === 'move_receiver') {
+        raycaster.setFromCamera(pointerNdc, camera);
+        raycaster.layers.set(1);
+        const hits = raycaster.intersectObjects(interactives, true);
+        if (hits.length > 0 && hits[0].object.userData.interactKind === 'rx') {
+          const rxId = hits[0].object.userData.interactId as string;
+          const rxObj = state.receivers.find((r) => r.id === rxId);
+          if (rxObj?.movable) {
+            draggingRxId = rxId;
+            controls.enabled = false;
+            state.selectObject(rxId);
+          }
+        }
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      updateNdc(ev);
+      const state = useCommStore.getState();
+
+      if (draggingRxId) {
+        raycaster.setFromCamera(pointerNdc, camera);
+        const hitPt = new THREE.Vector3();
+        if (raycaster.ray.intersectPlane(groundPlane, hitPt)) {
+          state.moveReceiverPosition(draggingRxId, {
+            x: hitPt.x,
+            y: groundHeightAt(hitPt.x, hitPt.z),
+            z: hitPt.z,
+          });
+        }
+        return;
+      }
+
+      const now = performance.now();
+      if (now - lastHoverCheck < 55) return;
+      lastHoverCheck = now;
+
+      raycaster.setFromCamera(pointerNdc, camera);
+      raycaster.layers.set(1);
+      const hits = raycaster.intersectObjects(interactives, true);
+      if (hits.length > 0) {
+        const label = hits[0].object.userData.interactLabel as string | undefined;
+        if (label) {
+          canvasEl.style.cursor =
+            state.activeTool === 'move_receiver' ? 'grab' : 'pointer';
+          setHoveredLabel({ text: label, x: ev.clientX, y: ev.clientY });
+          return;
+        }
+      }
+      canvasEl.style.cursor = state.activeTool === 'measure' ? 'crosshair' : 'default';
+      setHoveredLabel(null);
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (draggingRxId) {
+        draggingRxId = null;
+        controls.enabled = true;
+        return;
+      }
+
+      if (!pointerDownXY) return;
+      const moved = Math.hypot(
+        ev.clientX - pointerDownXY[0],
+        ev.clientY - pointerDownXY[1]
+      );
+      pointerDownXY = null;
+      if (moved > 6) return;
+
+      updateNdc(ev);
+      const state = useCommStore.getState();
+
+      if (state.activeTool === 'measure') {
+        raycaster.setFromCamera(pointerNdc, camera);
+        const hits = raycaster.intersectObject(terrainMesh, false);
+        if (hits.length > 0) {
+          const p = hits[0].point;
+          state.addMeasurePoint({ x: p.x, y: p.y, z: p.z });
+        }
+        return;
+      }
+
+      raycaster.setFromCamera(pointerNdc, camera);
+      raycaster.layers.set(1);
+      const hits = raycaster.intersectObjects(interactives, true);
+      if (hits.length > 0) {
+        const id = hits[0].object.userData.interactId as string | undefined;
+        if (id) {
+          state.selectObject(id);
+        }
+      } else if (state.activeTool === 'move_receiver') {
+        // Clicking ground while Move Receiver tool is active teleports movable selected receiver
+        const rx = state.receivers.find((r) => r.id === state.selectedRxId);
+        if (rx?.movable) {
+          raycaster.setFromCamera(pointerNdc, camera);
+          const hitsGround = raycaster.intersectObject(terrainMesh, false);
+          if (hitsGround.length > 0) {
+            const pt = hitsGround[0].point;
+            state.moveReceiverPosition(rx.id, { x: pt.x, y: pt.y, z: pt.z });
+          }
+        }
+      }
+    };
+
+    canvasEl.addEventListener('pointerdown', onPointerDown);
+    canvasEl.addEventListener('pointermove', onPointerMove);
+    canvasEl.addEventListener('pointerup', onPointerUp);
+
+    // 10. Resize handler
+    const onResize = () => {
+      if (!container) return;
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', onResize);
+
+    // Track last heatmap signature so we only recompute when Tx/env changes
+    let lastHeatmapSig = '';
+    let carProgress = 0.25;
+    let lastTheme: string = initialTheme;
+    let lastQuality: string = useCommStore.getState().graphicsQuality;
+
+    // 11. Main Animation Loop with Software-WebGL Pacing
+    const clock = new THREE.Clock();
+    let frameId = 0;
+    let disposed = false;
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      if (!sync) {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
+      const poll = () => {
+        if (disposed) {
+          gl.deleteSync(sync);
+          return;
+        }
+        const st = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (st === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    function tick() {
+      if (disposed) return;
+      const dt = Math.min(0.08, clock.getDelta());
+      const elapsed = clock.getElapsedTime();
+      const state = useCommStore.getState();
+
+      // Sync theme background & fog
+      if (state.theme !== lastTheme) {
+        lastTheme = state.theme;
+        const targetSky = state.theme === 'dark' ? nightSky : daySky;
+        scene.background = targetSky.clone();
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.copy(targetSky);
+        }
+        hemiLight.intensity = state.theme === 'dark' ? 0.35 : 0.72;
+        sunLight.intensity = state.theme === 'dark' ? 0.85 : 1.55;
+      }
+
+      // Sync graphics quality
+      if (state.graphicsQuality !== lastQuality) {
+        lastQuality = state.graphicsQuality;
+        if (!isSoftwareGl) {
+          const pr =
+            state.graphicsQuality === 'low'
+              ? 1
+              : state.graphicsQuality === 'medium'
+                ? Math.min(window.devicePixelRatio, 1.5)
+                : Math.min(window.devicePixelRatio, 2);
+          renderer.setPixelRatio(pr);
+          renderer.shadowMap.enabled = state.graphicsQuality !== 'low';
+        }
+      }
+
+      // Smooth damped camera preset transitions
+      if (state.cameraPresetRequest && state.cameraPresetRequest.nonce !== lastCamNonce) {
+        lastCamNonce = state.cameraPresetRequest.nonce;
+        activeCamAnim = {
+          pos: new THREE.Vector3(...state.cameraPresetRequest.position),
+          target: new THREE.Vector3(...state.cameraPresetRequest.target),
+        };
+      }
+      if (activeCamAnim) {
+        const k = 5.5;
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, activeCamAnim.pos.x, k, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, activeCamAnim.pos.y, k, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, activeCamAnim.pos.z, k, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, activeCamAnim.target.x, k, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, activeCamAnim.target.y, k, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, activeCamAnim.target.z, k, dt);
+
+        if (camera.position.distanceTo(activeCamAnim.pos) < 0.25) {
+          activeCamAnim = null;
+        }
+      }
+      controls.update();
+
+      // X-Ray cutaway toggle for buildings
+      const isXray = state.simMode === 'xray';
+      radioFacility.cutawayWalls.visible = !isXray;
+      engLab.cutawayWalls.visible = !isXray;
+
+      // Animate Radio Presenter in studio
+      const radioTx = state.transmitters.find((t) => t.id === 'tx-radio');
+      if (radioTx?.enabled) {
+        radioFacility.presenter.headGroup.rotation.y = Math.sin(elapsed * 2.2) * 0.22;
+        radioFacility.presenter.leftArm.rotation.x = -0.35 + Math.sin(elapsed * 4.5) * 0.25;
+        radioFacility.presenter.rightArm.rotation.x = -0.45 + Math.cos(elapsed * 3.8) * 0.22;
+        (radioFacility.beaconMesh.material as THREE.MeshStandardMaterial).emissiveIntensity =
+          0.6 + 1.2 * Math.max(0, Math.sin(elapsed * 4));
+      } else {
+        (radioFacility.beaconMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.05;
+      }
+
+      // Animate Moving Car along road & sync its receiver coordinates with the store
+      carProgress = (carProgress + dt * 0.018) % 1;
+      const carPt = roadCurve.getPointAt(carProgress);
+      const carAhead = roadCurve.getPointAt((carProgress + 0.01) % 1);
+      const carY = groundHeightAt(carPt.x, carPt.z);
+      car.group.position.set(carPt.x, carY, carPt.z);
+      car.group.lookAt(carAhead.x, groundHeightAt(carAhead.x, carAhead.z), carAhead.z);
+      for (const w of car.wheels) {
+        w.rotation.x += dt * 4.2;
+      }
+      // Keep car receiver position updated in store (only update position reference quietly)
+      const carRx = state.receivers.find((r) => r.id === 'rx-car');
+      if (carRx) {
+        carRx.position.x = carPt.x;
+        carRx.position.y = carY;
+        carRx.position.z = carPt.z;
+      }
+
+      // Sync movable receiver props to store positions
+      const parkRx = state.receivers.find((r) => r.id === 'rx-park');
+      if (parkRx) {
+        parkRadio.group.position.set(
+          parkRx.position.x,
+          groundHeightAt(parkRx.position.x, parkRx.position.z),
+          parkRx.position.z
+        );
+      }
+      const mobRx = state.receivers.find((r) => r.id === 'rx-mobile');
+      if (mobRx) {
+        mobileListener.group.position.set(
+          mobRx.position.x,
+          groundHeightAt(mobRx.position.x, mobRx.position.z),
+          mobRx.position.z
+        );
+      }
+
+      // Animate Satellite & Dish
+      orbitSat.position.x = 26 + Math.cos(elapsed * 0.35) * 8;
+      orbitSat.position.z = 32 + Math.sin(elapsed * 0.35) * 8;
+      orbitSat.position.y = 36 + Math.sin(elapsed * 0.7) * 1.1;
+      orbitSat.lookAt(34, 3, 34);
+      satStation.dishPivot.lookAt(orbitSat.position);
+      satRelayDish.dishPivot.lookAt(orbitSat.position);
+
+      // Update Uplink/Downlink Beams
+      const satTx = state.transmitters.find((t) => t.id === 'tx-sat');
+      const beamsOn = state.signalViz.visible && Boolean(satTx?.enabled);
+      uplinkBeam.visible = beamsOn;
+      downlinkBeam.visible = beamsOn;
+      if (beamsOn) {
+        _v1.set(34, groundHeightAt(34, 34) + 3.2, 34);
+        _v2.copy(orbitSat.position);
+        const lenUp = _v1.distanceTo(_v2);
+        uplinkBeam.position.copy(_v1).lerp(_v2, 0.5);
+        uplinkBeam.scale.set(1, lenUp, 1);
+        uplinkBeam.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          _v2.clone().sub(_v1).normalize()
+        );
+
+        _v1.set(20, groundHeightAt(20, 32) + 2.5, 32);
+        const lenDown = _v1.distanceTo(_v2);
+        downlinkBeam.position.copy(_v1).lerp(_v2, 0.5);
+        downlinkBeam.scale.set(1, lenDown, 1);
+        downlinkBeam.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          _v2.clone().sub(_v1).normalize()
+        );
+      }
+
+      // Animate Citizens (walking, gesturing, talking)
+      for (const c of citizens) {
+        if (c.mode === 'walk_circle') {
+          const ang = elapsed * c.speed + c.phase;
+          const x = c.centerX + Math.cos(ang) * c.radius;
+          const z = c.centerZ + Math.sin(ang) * c.radius;
+          const y = groundHeightAt(x, z);
+          c.handles.group.position.set(x, y, z);
+          const dirSign = c.speed >= 0 ? 1 : -1;
+          c.handles.group.rotation.y = -ang + (dirSign > 0 ? 0 : Math.PI);
+          const stride = Math.sin(elapsed * 6.5 + c.phase) * 0.45;
+          c.handles.leftLeg.rotation.x = stride;
+          c.handles.rightLeg.rotation.x = -stride;
+          c.handles.leftArm.rotation.x = -stride * 0.7;
+          c.handles.rightArm.rotation.x = stride * 0.7;
+        } else if (c.mode === 'idle_talk') {
+          c.handles.headGroup.rotation.y = Math.sin(elapsed * 1.4 + c.phase) * 0.25;
+          c.handles.rightArm.rotation.x = -0.3 + Math.sin(elapsed * 3.1 + c.phase) * 0.25;
+        } else if (c.mode === 'listen_radio') {
+          c.handles.headGroup.rotation.z = Math.sin(elapsed * 2.5) * 0.08;
+        }
+      }
+
+      // Animate Drifting Clouds
+      for (let i = 0; i < clouds.length; i++) {
+        clouds[i].position.x += dt * (0.65 + (i % 3) * 0.2);
+        if (clouds[i].position.x > 85) clouds[i].position.x = -85;
+      }
+
+      // Update Signal Propagation Wavefronts
+      const viz = state.signalViz;
+      for (const wr of waveRings) {
+        const tx = state.transmitters.find((t) => t.id === wr.txId);
+        const active = viz.visible && Boolean(tx?.enabled);
+        wr.mesh.visible = active;
+        if (!active || !tx) continue;
+
+        const phase = (elapsed * 0.32 * viz.speed + wr.phaseOffset) % 1;
+        const maxRadius = tx.id === 'tx-radio' ? 46 : tx.id === 'tx-cell' ? 30 : 22;
+        const r = 1.8 + phase * maxRadius;
+        const tipY = tx.position.y + tx.antennaHeightM * 0.36;
+        wr.mesh.position.set(tx.position.x, tipY, tx.position.z);
+        wr.mesh.scale.set(r, r * 0.45, r);
+        wr.mat.uniforms.uTime.value = elapsed;
+        wr.mat.uniforms.uPhase.value = phase;
+        wr.mat.uniforms.uIntensity.value = viz.intensity;
+      }
+
+      // Update Radiation Pattern Lobe Meshes
+      const activeTx =
+        state.transmitters.find((t) => t.id === state.selectedTxId) ?? state.transmitters[0];
+      const showPat = viz.visible && viz.showRadiationPattern;
+
+      const updatePat = (mesh: THREE.Mesh, txId: string) => {
+        const tx = state.transmitters.find((t) => t.id === txId);
+        mesh.visible = showPat && Boolean(tx?.enabled) && activeTx.id === txId;
+        if (mesh.visible && tx) {
+          mesh.position.set(
+            tx.position.x,
+            tx.position.y + tx.antennaHeightM * 0.36,
+            tx.position.z
+          );
+          if (tx.directional) {
+            mesh.rotation.y = (-tx.azimuthDeg * Math.PI) / 180 + Math.PI / 2;
+          }
+        }
+      };
+      updatePat(radPatternRadio, 'tx-radio');
+      updatePat(radPatternCell, 'tx-cell');
+      updatePat(radPatternSat, 'tx-sat');
+
+      // Update Coverage Heatmap only when toggled on and parameters change
+      heatmapMesh.visible = viz.showCoverageHeatmap;
+      if (viz.showCoverageHeatmap) {
+        const activeRx =
+          state.receivers.find((r) => r.id === state.selectedRxId) ?? state.receivers[0];
+        const sig = `${activeTx.id}|${activeTx.enabled}|${activeTx.carrierFreqMHz}|${activeTx.powerWatts}|${activeTx.antennaGainDBi}|${activeTx.modulation}|${state.channelEnv.obstaclesEnabled}|${state.channelEnv.extraNoiseDB}`;
+        if (sig !== lastHeatmapSig) {
+          lastHeatmapSig = sig;
+          updateCoverageHeatmapCanvas(heatmapCanvas, activeTx, activeRx, state.channelEnv);
+          heatmapTex.needsUpdate = true;
+        }
+      }
+
+      // Update Receiver Status Rings & Active LOS Link Ray
+      const activeRx =
+        state.receivers.find((r) => r.id === state.selectedRxId) ?? state.receivers[0];
+      const activeLink = evaluateLinkBudget(activeTx, activeRx, state.channelEnv);
+
+      const statusHex = (st: string) =>
+        st === 'clear'
+          ? 0x10b981
+          : st === 'noisy'
+            ? 0xf59e0b
+            : st === 'weak'
+              ? 0xf97316
+              : 0xef4444;
+
+      // Park ring
+      if (parkRx) {
+        const pLink = evaluateLinkBudget(activeTx, parkRx, state.channelEnv);
+        (parkRadio.statusRing.material as THREE.MeshBasicMaterial).color.setHex(
+          statusHex(pLink.status)
+        );
+      }
+      if (mobRx) {
+        const cellTx = state.transmitters.find((t) => t.id === 'tx-cell') ?? activeTx;
+        const mLink = evaluateLinkBudget(cellTx, mobRx, state.channelEnv);
+        (mobileRing.material as THREE.MeshBasicMaterial).color.setHex(
+          statusHex(mLink.status)
+        );
+      }
+
+      // Active LOS ray
+      losLine.visible = viz.showLosRay && activeTx.enabled;
+      obstructionMarker.visible =
+        viz.showLosRay && activeTx.enabled && !activeLink.lineOfSightClear;
+      if (losLine.visible) {
+        const txTip = _v1.set(
+          activeTx.position.x,
+          activeTx.position.y + activeTx.antennaHeightM * 0.36,
+          activeTx.position.z
+        );
+        const rxTip = _v2.set(
+          activeRx.position.x,
+          activeRx.position.y + activeRx.antennaHeightM * 0.4 + 0.6,
+          activeRx.position.z
+        );
+        const linePos = losLineGeo.attributes.position as THREE.BufferAttribute;
+        linePos.setXYZ(0, txTip.x, txTip.y, txTip.z);
+        linePos.setXYZ(1, rxTip.x, rxTip.y, rxTip.z);
+        linePos.needsUpdate = true;
+        losLineMat.color.setHex(activeLink.lineOfSightClear ? 0x10b981 : 0xef4444);
+
+        if (!activeLink.lineOfSightClear) {
+          obstructionMarker.position.copy(txTip).lerp(rxTip, 0.5);
+          obstructionMarker.position.y =
+            groundHeightAt(obstructionMarker.position.x, obstructionMarker.position.z) + 1.8;
+          obstructionMarker.rotation.y = elapsed * 2.0;
+        }
+      }
+
+      // Distance Measurement Ruler
+      const [mpA, mpB] = state.measurePoints;
+      measurePinA.visible = Boolean(mpA);
+      measurePinB.visible = Boolean(mpB);
+      measureLine.visible = Boolean(mpA && mpB);
+      if (mpA) {
+        measurePinA.position.set(mpA.x, mpA.y + 0.85, mpA.z);
+      }
+      if (mpB) {
+        measurePinB.position.set(mpB.x, mpB.y + 0.85, mpB.z);
+      }
+      if (mpA && mpB) {
+        const mp = measureLineGeo.attributes.position as THREE.BufferAttribute;
+        mp.setXYZ(0, mpA.x, mpA.y + 0.4, mpA.z);
+        mp.setXYZ(1, mpB.x, mpB.y + 0.4, mpB.z);
+        mp.needsUpdate = true;
+      }
+
+      // Selection Halo Placement
+      const selTx = state.transmitters.find((t) => t.id === state.selectedObjectId);
+      const selRx = state.receivers.find((r) => r.id === state.selectedObjectId);
+      if (selTx) {
+        selectionHalo.visible = true;
+        selectionHalo.position.set(selTx.position.x, selTx.position.y + 0.12, selTx.position.z);
+        selectionHalo.scale.setScalar(2.6 + Math.sin(elapsed * 3) * 0.12);
+      } else if (selRx) {
+        selectionHalo.visible = true;
+        selectionHalo.position.set(
+          selRx.position.x,
+          groundHeightAt(selRx.position.x, selRx.position.z) + 0.12,
+          selRx.position.z
+        );
+        selectionHalo.scale.setScalar(1.25 + Math.sin(elapsed * 3) * 0.08);
+      } else if (state.selectedObjectId === 'engineering_lab') {
+        selectionHalo.visible = true;
+        selectionHalo.position.set(-16, groundHeightAt(-16, 6) + 0.12, 6);
+        selectionHalo.scale.setScalar(3.2);
+      } else {
+        selectionHalo.visible = false;
+      }
+
+      renderer.render(scene, camera);
+
+      if (isSoftwareGl) afterDraw(tick);
+      else frameId = requestAnimationFrame(tick);
+    }
+
+    tick();
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      controls.removeEventListener('start', cancelCamAnim);
+      canvasEl.removeEventListener('pointerdown', onPointerDown);
+      canvasEl.removeEventListener('pointermove', onPointerMove);
+      canvasEl.removeEventListener('pointerup', onPointerUp);
+      canvasEl.removeEventListener('webglcontextlost', onContextLost);
+      window.removeEventListener('resize', onResize);
+
+      controls.dispose();
+      mats.dispose();
+      envTex.dispose();
+      heatmapTex.dispose();
+      waveShellGeo.dispose();
+      waveRings.forEach((w) => w.mat.dispose());
+      renderer.dispose();
+      if (canvasEl.parentNode === container) {
+        container.removeChild(canvasEl);
+      }
+    };
+  }, []);
+
+  if (webglError) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-100 p-8">
+        <div className="max-w-md text-center space-y-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-xl p-6">
+          <h2 className="text-lg font-semibold">3D Viewport Unavailable</h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400">{webglError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative w-full h-full">
+      <div ref={mountRef} className="w-full h-full" />
+      {hoveredLabel && (
+        <div
+          className="pointer-events-none fixed z-30 px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-white shadow-md whitespace-nowrap"
+          style={{ left: hoveredLabel.x + 14, top: hoveredLabel.y - 10 }}
+        >
+          {hoveredLabel.text}
+        </div>
+      )}
+    </div>
+  );
+};
