@@ -15,6 +15,7 @@ import {
   selectActiveSimulationSnapshot,
   useCommStore,
 } from '../store/useCommStore';
+import { VsbTvPanel } from './VsbTvPanel';
 import { ReceiverComparisonPanel } from './ReceiverComparisonPanel';
 import { WaveformCanvas } from './charts/WaveformCanvas';
 
@@ -47,9 +48,26 @@ export const FollowSignalNavigator: React.FC = () => {
 
   if (!followSignalActive) return null;
 
-  const stage = FOLLOW_SIGNAL_STAGES[followStageIndex] ?? FOLLOW_SIGNAL_STAGES[0];
+  const defaultStage = FOLLOW_SIGNAL_STAGES[followStageIndex];
   const { tx, rx, link, session } = selectActiveSimulationSnapshot(state);
   const dark = theme === 'dark';
+  const isTv = tx.id === 'tx-tv' && tx.modulation === 'VSB';
+  const isPictureStage = isTv && (followStageIndex === 0 || followStageIndex === 9);
+  const stage = isPictureStage
+    ? followStageIndex === 0
+      ? { ...defaultStage, title: 'Choose a Television Picture', description: 'The TV studio scans the image into a luminance waveform for the VSB transmitter.', inputTag: 'Studio image', outputTag: 'Video scanlines', equation: 'm[n] ∝ luminance[n]' }
+      : { ...defaultStage, title: 'Reconstruct the Television Picture', description: 'The living-room television reconstructs the picture from the received scanlines.', inputTag: 'Demodulated scanlines', outputTag: 'Recovered picture', equation: 'PSNR = 10 log₁₀(1 / MSE)' }
+    : defaultStage;
+  const coherentDetector = tx.modulation === 'DSB-SC' || tx.modulation === 'SSB' ||
+    tx.modulation === 'VSB' || (tx.modulation === 'AM' && rx.amDetector === 'synchronous');
+  const detectorLabel = {
+    AM: coherentDetector ? 'Coherent Product Detector' : 'Envelope Detector',
+    'DSB-SC': 'Coherent Product Detector',
+    SSB: 'Coherent Product Detector',
+    VSB: 'Coherent VSB Detector',
+    FM: 'Quadrature Frequency Discriminator',
+    PM: rx.pmPllTrackingEnabled ? 'PLL Phase Detector' : 'Direct Phase Detector',
+  }[tx.modulation as AnalogModulationScheme];
 
   // Pick stage-accurate input & output traces directly from SignalSession.preview
   const stageTraces = (() => {
@@ -142,7 +160,7 @@ export const FollowSignalNavigator: React.FC = () => {
       </div>
 
       {/* Stage Documentary Card */}
-      <div className="pointer-events-auto rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-lg p-3.5 space-y-2.5 text-xs">
+      <div className="pointer-events-auto max-h-[calc(100dvh-17rem)] overflow-y-auto rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-lg p-3.5 space-y-2.5 text-xs">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div
@@ -155,13 +173,13 @@ export const FollowSignalNavigator: React.FC = () => {
               {followStageIndex + 1}. {stage.title}
             </h3>
           </div>
-          <button
+          {!isPictureStage && <button
             onClick={() => setInstrumentZoomType('oscilloscope')}
             title="Enlarge Scope & Cursor Measurements"
             className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
           >
             <Maximize2 className="w-3.5 h-3.5" />
-          </button>
+          </button>}
         </div>
 
         <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -173,7 +191,7 @@ export const FollowSignalNavigator: React.FC = () => {
         </div>
 
         {/* Real Stage Input/Output Waveform */}
-        {followStageIndex < 9 && (
+        {followStageIndex < 9 && !isPictureStage && (
           <WaveformCanvas
             xAxis={session.preview.timeAxisMs}
             xUnit="ms"
@@ -185,7 +203,8 @@ export const FollowSignalNavigator: React.FC = () => {
 
         {/* Contextual Stage Equipment Controls */}
         <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-          {followStageIndex === 0 && (
+          {isPictureStage && <VsbTvPanel compact />}
+          {followStageIndex === 0 && !isTv && (
             <div className="flex items-center justify-between gap-2">
               <div className="truncate">
                 <span className="text-slate-500">Source:</span>{' '}
@@ -320,14 +339,14 @@ export const FollowSignalNavigator: React.FC = () => {
                 <div>
                   <div className="flex justify-between">
                     <span>VSB Vestige Ratio</span>
-                    <span className="font-mono">{Math.round(tx.vsbVestigeRatio * 100)}%</span>
+                    <span className="font-mono">{Math.round((tx.vsbVestigeRatio ?? 0.25) * 100)}%</span>
                   </div>
                   <input
                     type="range"
                     min={0.05}
                     max={0.5}
                     step={0.05}
-                    value={tx.vsbVestigeRatio}
+                    value={tx.vsbVestigeRatio ?? 0.25}
                     onChange={(e) =>
                       updateTransmitter(tx.id, { vsbVestigeRatio: Number(e.target.value) })
                     }
@@ -419,7 +438,8 @@ export const FollowSignalNavigator: React.FC = () => {
               <input
                 type="range"
                 min={0}
-                max={40}
+                max={120}
+                aria-label="Channel Noise"
                 step={1}
                 value={channelEnv.extraNoiseDB}
                 onChange={(e) =>
@@ -470,7 +490,8 @@ export const FollowSignalNavigator: React.FC = () => {
                 type="range"
                 min={Math.max(0.54, tx.carrierFreqMHz - 10)}
                 max={Math.min(108, tx.carrierFreqMHz + 10)}
-                step={0.1}
+                step={0.01}
+                aria-label="Tuned Frequency"
                 value={rx.tunedFreqMHz}
                 onChange={(e) =>
                   updateReceiver(rx.id, { tunedFreqMHz: Number(e.target.value) })
@@ -478,7 +499,7 @@ export const FollowSignalNavigator: React.FC = () => {
                 className="w-full accent-cyan-600"
               />
               <div className="flex justify-between">
-                <span>Fine Tune Offset: {rx.fineTuningOffsetHz} Hz</span>
+                <span>Fine Tune Offset: {rx.fineTuningOffsetHz ?? 0} Hz</span>
                 <span>IF BW: {rx.bandwidthKHz} kHz</span>
               </div>
               <input
@@ -486,7 +507,7 @@ export const FollowSignalNavigator: React.FC = () => {
                 min={-1200}
                 max={1200}
                 step={50}
-                value={rx.fineTuningOffsetHz}
+                value={rx.fineTuningOffsetHz ?? 0}
                 onChange={(e) =>
                   updateReceiver(rx.id, { fineTuningOffsetHz: Number(e.target.value) })
                 }
@@ -498,7 +519,7 @@ export const FollowSignalNavigator: React.FC = () => {
           {followStageIndex === 8 && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span>Detector Type ({tx.modulation})</span>
+                <span>{detectorLabel}</span>
                 {tx.modulation === 'AM' && (
                   <div className="flex gap-1">
                     {(['envelope', 'synchronous'] as const).map((det) => (
@@ -517,25 +538,48 @@ export const FollowSignalNavigator: React.FC = () => {
                   </div>
                 )}
               </div>
-              <div className="flex justify-between">
-                <span>LO Phase Error: {(rxDspConfig.loPhaseOffsetRad * (180 / Math.PI)).toFixed(0)}°</span>
-                <span className="font-mono">Corr: {session.comparison.correlation.toFixed(2)}</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1.57}
-                step={0.05}
-                value={rxDspConfig.loPhaseOffsetRad}
-                onChange={(e) =>
-                  updateRxDspConfig({ loPhaseOffsetRad: Number(e.target.value) })
-                }
-                className="w-full accent-amber-600"
-              />
+              {coherentDetector && !isTv && (
+                <label className="block">
+                  <span className="flex justify-between">
+                    <span>LO Phase Error: {(rxDspConfig.loPhaseOffsetRad * (180 / Math.PI)).toFixed(0)}°</span>
+                    <span className="font-mono">Corr: {session.comparison.correlation.toFixed(2)}</span>
+                  </span>
+                  <input
+                    type="range"
+                    aria-label="LO Phase Error"
+                    min={0}
+                    max={Math.PI / 2}
+                    step="any"
+                    value={rxDspConfig.loPhaseOffsetRad}
+                    onChange={(e) => updateRxDspConfig({ loPhaseOffsetRad: Number(e.target.value) })}
+                    className="w-full accent-amber-600"
+                  />
+                </label>
+              )}
+              {tx.modulation === 'FM' && (
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={rx.deEmphasisEnabled ?? false}
+                    onChange={(e) => updateReceiver(rx.id, { deEmphasisEnabled: e.target.checked })}
+                  />
+                  75 μs de-emphasis
+                </label>
+              )}
+              {tx.modulation === 'PM' && (
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={rx.pmPllTrackingEnabled ?? false}
+                    onChange={(e) => updateReceiver(rx.id, { pmPllTrackingEnabled: e.target.checked })}
+                  />
+                  PLL phase tracking
+                </label>
+              )}
             </div>
           )}
 
-          {followStageIndex === 9 && <ReceiverComparisonPanel compact={false} />}
+          {followStageIndex === 9 && !isTv && <ReceiverComparisonPanel compact={false} />}
         </div>
 
         {/* Journey Navigation Controls */}
@@ -552,7 +596,7 @@ export const FollowSignalNavigator: React.FC = () => {
           <div className="flex items-center gap-1">
             <button
               onClick={toggleFollowPause}
-              title={followSignalPaused ? 'Resume guided mode' : 'Pause to experiment freely'}
+              title={followSignalPaused ? 'Resume camera transition' : 'Pause camera transition'}
               className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
               {followSignalPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}

@@ -49,6 +49,8 @@ export const SectionModalHost: React.FC = () => {
     selectObject,
     focusDistrict,
     enterRoom,
+    updateTransmitter,
+    updateReceiver,
     setDrawerTab,
     conditionerConfig,
     channelEnv,
@@ -103,6 +105,15 @@ export const SectionModalHost: React.FC = () => {
   const activeExp =
     GUIDED_EXPERIMENTS.find((e) => e.id === activeExperimentId) ?? GUIDED_EXPERIMENTS[0];
   const chosenOpt = selectedAnswer[activeExp.id];
+
+  const openBroadcastStation = (modulation: 'AM' | 'FM') => {
+    const carrierFreqMHz = modulation === 'AM' ? 1 : 98.5;
+    setActiveSection('world');
+    enterRoom('studio_booth');
+    const { selectedTxId, selectedRxId } = useCommStore.getState();
+    updateTransmitter(selectedTxId, { modulation, carrierFreqMHz });
+    updateReceiver(selectedRxId, { tunedFreqMHz: carrierFreqMHz, fineTuningOffsetHz: 0 });
+  };
 
   const handleBlockJump = (block: 'source' | 'tx' | 'channel' | 'rx' | 'dest') => {
     setActiveSection('world');
@@ -251,6 +262,22 @@ export const SectionModalHost: React.FC = () => {
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <button
+                      onClick={() => openBroadcastStation('AM')}
+                      className="px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold cursor-pointer"
+                    >
+                      AM Radio Studio
+                    </button>
+                    <button
+                      onClick={() => {
+                        setActiveSection('world');
+                        enterRoom('eng_lab');
+                        setDrawerTab('spectrum');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                    >
+                      DSB-SC Bench
+                    </button>
+                    <button
                       onClick={() => {
                         setActiveSection('world');
                         selectObject('tx-amateur');
@@ -283,7 +310,13 @@ export const SectionModalHost: React.FC = () => {
                   <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                     Frequency deviation Δf, modulation index β, Carson’s rule bandwidth, pre-emphasis / de-emphasis (75 μs), PM sensitivity kp, and educational PLL phase tracking.
                   </p>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={() => openBroadcastStation('FM')}
+                      className="px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold cursor-pointer"
+                    >
+                      FM Radio Studio
+                    </button>
                     <button
                       onClick={() => {
                         setActiveSection('world');

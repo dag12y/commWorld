@@ -8,6 +8,9 @@ import {
   wattsToDBm,
 } from '../channel';
 import { simulateDigitalChain, theoreticalDigitalBer } from '../digital';
+import { AM_CARRIER_HZ, AM_LESSONS, AM_LESSON_IDS, AM_MESSAGE_HZ, runCourseAm, runCourseTv } from '../courseAm';
+import { convolutionExample, distributionExample, processExample, pulseTransform } from '../courseFoundations';
+import { buildFourierComposition } from '../foundations';
 import {
   AudioConditionerConfig,
   PROCESSING_SAMPLE_RATE,
@@ -464,7 +467,7 @@ console.log('Running CommWorld Mathematical & DSP Pipeline Verification Suite...
 
   store.setFollowStage(7);
   assert.equal(useCommStore.getState().followStageIndex, 7);
-  assert.equal(useCommStore.getState().activeRoom, 'outside');
+  assert.equal(useCommStore.getState().activeRoom, 'living_room');
   assert.equal(useCommStore.getState().rxXrayOpen, true);
   assert.equal(useCommStore.getState().selectedRxBlockId, 'channel_filter');
 
@@ -477,6 +480,21 @@ console.log('Running CommWorld Mathematical & DSP Pipeline Verification Suite...
   store.stopFollowSignal();
   assert.equal(useCommStore.getState().followSignalActive, false);
   assert.equal(useCommStore.getState().rxXrayOpen, false);
+  store.enterRoom('tv_studio');
+  store.startFollowSignal();
+  assert.equal(useCommStore.getState().activeRoom, 'tv_studio');
+  assert.equal(useCommStore.getState().signalSession.linkBudget.transmitterId, 'tx-tv');
+  store.setFollowStage(9);
+  assert.equal(useCommStore.getState().activeRoom, 'living_room');
+  assert.equal(useCommStore.getState().selectedObjectId, 'rx-tv');
+  assert.equal(useCommStore.getState().rxXrayOpen, false);
+  store.stopFollowSignal();
+  store.enterRoom('living_room');
+  assert.equal(useCommStore.getState().selectedRxId, 'rx-tv');
+  store.selectObject('rx-home');
+  store.enterRoom('living_room');
+  store.exitBuilding();
+
   console.log('✓ Test 18 passed: Follow My Signal 10-stage guided workflow');
 }
 
@@ -546,4 +564,83 @@ console.log('Running CommWorld Mathematical & DSP Pipeline Verification Suite...
   console.log('✓ Test 21 passed: Guided experiment presets & completion tracking');
 }
 
-console.log('ALL 21 VERIFICATION TESTS PASSED.');
+// 22. Worked foundation examples exposed by iSimulations
+{
+  const convolution = convolutionExample(0.5, 0.5, false, 0);
+  approxEqual(convolution.output[convolution.outputIndex], 0.5, 1e-10, 'Sampled rectangular overlap at zero shift');
+  const halfway = convolution.outputIndex + 10;
+  approxEqual(convolution.output[halfway], 0.25, 1e-10, 'Triangular output falls linearly with shift');
+  assert.ok(convolution.maxError < 1e-12, 'Direct and frequency-domain convolution must agree');
+  assert.equal(convolution.output[0], 0);
+
+  const pulse = pulseTransform(20);
+  approxEqual(pulse.energyTime, 0.02, 1 / 4096, 'Pulse energy equals its sampled width');
+  approxEqual(pulse.energyFrequency, pulse.energyTime, 1e-12, 'Parseval equality');
+  approxEqual(pulse.firstNullHz, 50, 0.4, 'Sinc first null');
+  const series = buildFourierComposition({
+    fundamentalHz: 128, sampleRateHz: 16384, numSamples: 512,
+    harmonics: [{ order: 1, amplitude: 4 / Math.PI, phaseDeg: 0 }],
+  });
+  approxEqual(series.signal[32], 4 / Math.PI, 1e-12, 'First harmonic of the square wave at a quarter period');
+
+  const bernoulli = distributionExample('bernoulli', 0.3, 417);
+  approxEqual(bernoulli.expectedVariance, 0.21, 1e-12, 'Bernoulli theoretical variance');
+  approxEqual(bernoulli.sampleMean, 0.3, 0.035, 'Seeded Bernoulli sample mean');
+  approxEqual(bernoulli.sampleVariance, 0.21, 0.025, 'Seeded Bernoulli sample variance');
+
+  const white = processExample('gaussian_white', 1, 418);
+  const colored = processExample('gaussian_colored', 1, 418);
+  const constant = processExample('constant', 1, 418);
+  approxEqual(white.correlation[32], 1, 0.12, 'White-noise power at zero lag');
+  assert.ok(Math.abs(white.correlation[33]) < 0.1, 'White-noise autocorrelation drops at nonzero lag');
+  assert.ok(colored.correlation[33] > 0.5, 'Colored-noise samples are correlated');
+  assert.ok(constant.psd[0] > 0 && Math.max(...constant.psd.slice(1)) < 1e-15, 'A random constant has spectral power only at DC');
+  console.log('✓ Test 22 passed: worked foundation labs');
+}
+
+// 23. Shared DSP results and station mapping for the four AM lessons
+{
+  const settings = {
+    lesson: 'am', index: 1.55, detector: 'envelope', phaseDeg: 0,
+    sideband: 'USB', fineOffsetHz: 0, vestige: 0.25, receiverBandwidth: 160,
+  } as const;
+  const envelope = runCourseAm(settings);
+  const coherent = runCourseAm({ ...settings, detector: 'synchronous' });
+  const dsb = runCourseAm({ ...settings, lesson: 'dsb-sc' });
+  const nullPhase = runCourseAm({ ...settings, lesson: 'dsb-sc', phaseDeg: 90 });
+  const usb = runCourseAm({ ...settings, lesson: 'ssb', fineOffsetHz: 250 });
+  const lsb = runCourseAm({ ...settings, lesson: 'ssb', sideband: 'LSB', fineOffsetHz: 250 });
+  assert.ok(envelope.recoveredRms < coherent.recoveredRms * 0.85, 'Envelope folds and reduces recovered RMS above μ=1');
+  assert.ok(nullPhase.recoveredRms < dsb.recoveredRms * 0.01, 'At 90 degrees coherent DSB-SC recovery approaches zero');
+  const dbAt = (result: ReturnType<typeof runCourseAm>, frequency: number) =>
+    result.spectrum.magnitudesDB[result.spectrum.freqsHz.indexOf(frequency)];
+  const low = AM_CARRIER_HZ - AM_MESSAGE_HZ;
+  const high = AM_CARRIER_HZ + AM_MESSAGE_HZ;
+  assert.ok(dbAt(dsb, low) - dbAt(dsb, AM_CARRIER_HZ) > 45, 'DSB-SC suppresses the carrier');
+  assert.ok(dbAt(usb, high) - dbAt(usb, low) > 45, 'USB suppresses the lower sideband');
+  assert.ok(dbAt(lsb, low) - dbAt(lsb, high) > 45, 'LSB suppresses the upper sideband');
+  approxEqual(usb.recoveredPeakHz, AM_MESSAGE_HZ - 250, 12, 'USB shifts down with higher LO frequency');
+  approxEqual(lsb.recoveredPeakHz, AM_MESSAGE_HZ + 250, 12, 'LSB shifts up with higher LO frequency');
+
+  const tvWide = runCourseTv(0.25, 160);
+  const tvNarrow = runCourseTv(0.25, 20);
+  assert.ok(tvWide.psnrDB > 45, 'Known TV pattern recovers at wide bandwidth and high SNR');
+  assert.ok(tvNarrow.psnrDB < tvWide.psnrDB - 15, 'Narrowing TV bandwidth removes picture detail');
+
+  for (const lesson of AM_LESSON_IDS) {
+    const store = useCommStore.getState();
+    const { scheme, experiment } = AM_LESSONS[lesson];
+    store.applyExperimentPreset(experiment);
+    store.startFollowSignal();
+    const world = useCommStore.getState();
+    assert.equal(world.transmitters.find((tx) => tx.id === world.selectedTxId)?.modulation, scheme);
+    assert.equal(world.activeExperimentId, experiment);
+    assert.equal(world.followStageIndex, 0);
+    store.setFollowStage(9);
+    assert.equal(useCommStore.getState().selectedObjectId, world.selectedRxId);
+    store.stopFollowSignal();
+  }
+  console.log('✓ Test 23 passed: AM bench results, recovered TV and all four world presets');
+}
+
+console.log('ALL 23 VERIFICATION TESTS PASSED.');

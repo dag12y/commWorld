@@ -748,7 +748,7 @@ export const SignalValleyCanvas: React.FC = () => {
       pos: THREE.Vector3;
       target: THREE.Vector3;
     } | null = null;
-    let lastCamNonce = 0;
+    let lastCamRequest: ReturnType<typeof useCommStore.getState>['cameraPresetRequest'] = null;
 
     const cancelCamAnim = () => {
       activeCamAnim = null;
@@ -903,7 +903,8 @@ export const SignalValleyCanvas: React.FC = () => {
     let lastQuality: string = useCommStore.getState().graphicsQuality;
 
     // 11. Main Animation Loop with Software-WebGL Pacing
-    const clock = new THREE.Clock();
+    const startTime = performance.now();
+    let lastFrameTime = startTime;
     let frameId = 0;
     let disposed = false;
 
@@ -933,8 +934,10 @@ export const SignalValleyCanvas: React.FC = () => {
 
     function tick() {
       if (disposed) return;
-      const dt = Math.min(0.08, clock.getDelta());
-      const elapsed = clock.getElapsedTime();
+      const now = performance.now();
+      const dt = Math.min(0.25, (now - lastFrameTime) / 1000);
+      const elapsed = (now - startTime) / 1000;
+      lastFrameTime = now;
       const state = useCommStore.getState();
 
       // Sync theme background & fog
@@ -965,14 +968,14 @@ export const SignalValleyCanvas: React.FC = () => {
       }
 
       // Smooth damped camera preset transitions
-      if (state.cameraPresetRequest && state.cameraPresetRequest.nonce !== lastCamNonce) {
-        lastCamNonce = state.cameraPresetRequest.nonce;
+      if (state.cameraPresetRequest && state.cameraPresetRequest !== lastCamRequest) {
+        lastCamRequest = state.cameraPresetRequest;
         activeCamAnim = {
           pos: new THREE.Vector3(...state.cameraPresetRequest.position),
           target: new THREE.Vector3(...state.cameraPresetRequest.target),
         };
       }
-      if (activeCamAnim) {
+      if (activeCamAnim && !state.followSignalPaused) {
         const k = 5.5;
         camera.position.x = THREE.MathUtils.damp(camera.position.x, activeCamAnim.pos.x, k, dt);
         camera.position.y = THREE.MathUtils.damp(camera.position.y, activeCamAnim.pos.y, k, dt);
@@ -981,7 +984,12 @@ export const SignalValleyCanvas: React.FC = () => {
         controls.target.y = THREE.MathUtils.damp(controls.target.y, activeCamAnim.target.y, k, dt);
         controls.target.z = THREE.MathUtils.damp(controls.target.z, activeCamAnim.target.z, k, dt);
 
-        if (camera.position.distanceTo(activeCamAnim.pos) < 0.25) {
+        if (
+          camera.position.distanceTo(activeCamAnim.pos) < 0.05 &&
+          controls.target.distanceTo(activeCamAnim.target) < 0.05
+        ) {
+          camera.position.copy(activeCamAnim.pos);
+          controls.target.copy(activeCamAnim.target);
           activeCamAnim = null;
         }
       }

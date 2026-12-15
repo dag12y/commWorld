@@ -96,7 +96,7 @@ export interface NoiseLabResult {
   theoryNote: string;
 }
 
-function createLcgGaussian(seed: number): { gaussian: () => number; uniform: () => number } {
+export function createLcgGaussian(seed: number): { gaussian: () => number; uniform: () => number } {
   let state = seed >>> 0 || 1;
   const uniform = () => {
     state = (1664525 * state + 1013904223) >>> 0;

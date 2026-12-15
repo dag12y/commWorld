@@ -818,6 +818,7 @@ function computeVsbFrom(params: {
     vestigeRatio: tvTx.vsbVestigeRatio ?? 0.25,
     snrPreDB: link.snrPreDB,
     rxBandwidthKHz: tvRx.bandwidthKHz,
+    pictureLocked: tvTx.enabled && tvTx.modulation === 'VSB' && link.status !== 'detuned',
     multipathEnabled: params.channelEnv.multipathEnabled,
     noiseSeed: params.noiseSeed,
   });
@@ -980,22 +981,39 @@ export interface CommStoreState {
   markExperimentCompleted: (expId: string) => void;
 }
 
-function getCameraForFollowStage(
+function getTransmitterRoom(txId: string): ActiveRoomId {
+  switch (txId) {
+    case 'tx-radio': return 'studio_booth';
+    case 'tx-lab-dsb': return 'eng_lab';
+    case 'tx-amateur': return 'amateur_station';
+    case 'tx-tv': return 'tv_studio';
+    default: return 'outside';
+  }
+}
+
+function getFollowLocation(
   stageIdx: number,
   state: Pick<CommStoreState, 'transmitters' | 'receivers' | 'selectedTxId' | 'selectedRxId'>
-): { position: [number, number, number]; target: [number, number, number] } {
+) {
   const tx = state.transmitters.find((t) => t.id === state.selectedTxId) ?? state.transmitters[0];
   const rx = state.receivers.find((r) => r.id === state.selectedRxId) ?? state.receivers[0];
+  const room = stageIdx < 5
+    ? tx.id === 'tx-radio' ? FOLLOW_SIGNAL_STAGES[stageIdx].room : getTransmitterRoom(tx.id)
+    : stageIdx >= 7 && (rx.id === 'rx-home' || rx.id === 'rx-tv') ? 'living_room' : 'outside';
 
+  const camera = getFollowCamera(stageIdx, room, tx, rx);
+  return { room, camera };
+}
+
+function getFollowCamera(
+  stageIdx: number,
+  room: ActiveRoomId,
+  tx: TransmitterConfig,
+  rx: ReceiverConfig
+): { position: [number, number, number]; target: [number, number, number] } {
+  if (room !== 'outside') return ROOM_CAMERA_PRESETS[room];
+  if (stageIdx < 5) return DISTRICT_CAMERA_PRESETS[tx.district];
   switch (stageIdx) {
-    case 0:
-      return ROOM_CAMERA_PRESETS.studio_booth;
-    case 1:
-      return ROOM_CAMERA_PRESETS.control_room;
-    case 2:
-    case 3:
-    case 4:
-      return ROOM_CAMERA_PRESETS.tx_room;
     case 5:
       return {
         position: [tx.position.x + 16, tx.position.y + 18, tx.position.z + 18],
@@ -1197,48 +1215,12 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
   selectObject: (objectId) => {
     const state = get();
 
-    // Direct clicks on studio interior equipment
-    if (objectId === 'studio_mic') {
-      set({
-        selectedObjectId: 'tx-radio',
-        selectedTxId: 'tx-radio',
-        activeRoom: 'studio_booth',
-        studioRecorderOpen: true,
-        inspectorOpen: true,
-        cameraPresetRequest: {
-          id: 'studio_booth',
-          ...ROOM_CAMERA_PRESETS.studio_booth,
-          nonce: Date.now(),
-        },
-      });
-      return;
-    }
-    if (objectId === 'studio_mixer') {
-      set({
-        selectedObjectId: 'tx-radio',
-        selectedTxId: 'tx-radio',
-        activeRoom: 'control_room',
-        inspectorOpen: true,
-        cameraPresetRequest: {
-          id: 'control_room',
-          ...ROOM_CAMERA_PRESETS.control_room,
-          nonce: Date.now(),
-        },
-      });
-      return;
-    }
-    if (objectId === 'studio_tx_rack') {
-      set({
-        selectedObjectId: 'tx-radio',
-        selectedTxId: 'tx-radio',
-        activeRoom: 'tx_room',
-        inspectorOpen: true,
-        cameraPresetRequest: {
-          id: 'tx_room',
-          ...ROOM_CAMERA_PRESETS.tx_room,
-          nonce: Date.now(),
-        },
-      });
+    if (objectId === 'studio_mic' || objectId === 'studio_mixer' || objectId === 'studio_tx_rack') {
+      state.enterRoom(
+        objectId === 'studio_mic' ? 'studio_booth' :
+        objectId === 'studio_mixer' ? 'control_room' : 'tx_room'
+      );
+      if (objectId === 'studio_mic') set({ studioRecorderOpen: true });
       return;
     }
 
@@ -1320,22 +1302,7 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
     }
 
     if (objectId === 'engineering_lab') {
-      const nextSession = computeSessionFrom({
-        ...state,
-        selectedTxId: 'tx-lab-dsb',
-      });
-      set({
-        selectedObjectId: 'tx-lab-dsb',
-        selectedTxId: 'tx-lab-dsb',
-        signalSession: nextSession,
-        activeRoom: 'eng_lab',
-        inspectorOpen: true,
-        cameraPresetRequest: {
-          id: 'eng_lab',
-          ...ROOM_CAMERA_PRESETS.eng_lab,
-          nonce: Date.now(),
-        },
-      });
+      state.enterRoom('eng_lab');
       return;
     }
 
@@ -1372,34 +1339,29 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
 
   enterRoom: (room) => {
     const preset = ROOM_CAMERA_PRESETS[room];
-    const nextTxId =
-      room === 'eng_lab'
-        ? 'tx-lab-dsb'
-        : room === 'amateur_station'
-          ? 'tx-amateur'
-          : room === 'tv_studio'
-            ? 'tx-tv'
-            : 'tx-radio';
-    const nextRxId =
-      room === 'living_room'
-        ? 'rx-home'
-        : room === 'tv_studio'
-          ? 'rx-tv'
-          : room === 'amateur_station'
-            ? 'rx-amateur'
-            : undefined;
     const state = get();
+    const isTv = room === 'living_room' &&
+      (state.selectedObjectId === 'rx-tv' || state.selectedTxId === 'tx-tv');
+    const nextTxId =
+      room === 'eng_lab' ? 'tx-lab-dsb' :
+      room === 'amateur_station' ? 'tx-amateur' :
+      room === 'tv_studio' || isTv ? 'tx-tv' : 'tx-radio';
+    const nextRxId =
+      room === 'tv_studio' || isTv ? 'rx-tv' :
+      room === 'living_room' ? 'rx-home' :
+      room === 'amateur_station' || room === 'eng_lab' ? 'rx-amateur' :
+      ['rx-tv', 'rx-amateur', 'rx-twoway'].includes(state.selectedRxId) ? 'rx-park' : state.selectedRxId;
     const nextSession = computeSessionFrom({
       ...state,
       selectedTxId: nextTxId,
-      selectedRxId: nextRxId ?? state.selectedRxId,
+      selectedRxId: nextRxId,
     });
     set({
       activeRoom: room,
       rxXrayOpen: false,
-      selectedObjectId: room === 'living_room' ? 'rx-home' : nextTxId,
+      selectedObjectId: room === 'living_room' ? nextRxId : nextTxId,
       selectedTxId: nextTxId,
-      ...(nextRxId ? { selectedRxId: nextRxId } : {}),
+      selectedRxId: nextRxId,
       signalSession: nextSession,
       inspectorOpen: true,
       cameraPresetRequest: {
@@ -1459,20 +1421,19 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
 
   startFollowSignal: () => {
     const state = get();
-    const cam = getCameraForFollowStage(0, state);
+    const { room, camera } = getFollowLocation(0, state);
     set({
       followSignalActive: true,
       followSignalPaused: false,
       followStageIndex: 0,
       completedFollowStages: [0],
       activeSection: 'world',
-      activeRoom: FOLLOW_SIGNAL_STAGES[0].room,
+      activeRoom: room,
       rxXrayOpen: false,
-      selectedTxId: 'tx-radio',
-      selectedObjectId: 'tx-radio',
+      selectedObjectId: state.selectedTxId,
       cameraPresetRequest: {
         id: 'follow-0',
-        ...cam,
+        ...camera,
         nonce: Date.now(),
       },
     });
@@ -1481,8 +1442,7 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
   setFollowStage: (idx) => {
     const clamped = Math.max(0, Math.min(FOLLOW_SIGNAL_STAGES.length - 1, idx));
     const state = get();
-    const stage = FOLLOW_SIGNAL_STAGES[clamped];
-    const cam = getCameraForFollowStage(clamped, state);
+    const { room, camera } = getFollowLocation(clamped, state);
     const completed = state.completedFollowStages.includes(clamped)
       ? state.completedFollowStages
       : [...state.completedFollowStages, clamped];
@@ -1496,13 +1456,13 @@ export const useCommStore = create<CommStoreState>((set, get) => ({
       followSignalPaused: false,
       followStageIndex: clamped,
       completedFollowStages: completed,
-      activeRoom: stage.room,
-      rxXrayOpen: isRxStage,
+      activeRoom: room,
+      rxXrayOpen: isRxStage && state.selectedRxId !== 'rx-tv',
       selectedRxBlockId: isRxStage ? nextRxBlock : state.selectedRxBlockId,
       selectedObjectId: isRxStage ? state.selectedRxId : state.selectedTxId,
       cameraPresetRequest: {
         id: `follow-${clamped}`,
-        ...cam,
+        ...camera,
         nonce: Date.now(),
       },
     });

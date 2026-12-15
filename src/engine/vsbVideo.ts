@@ -168,6 +168,7 @@ export function simulateVsbTvTransmission(params: {
   vestigeRatio: number;
   snrPreDB: number;
   rxBandwidthKHz: number;
+  pictureLocked?: boolean;
   multipathEnabled?: boolean;
   noiseSeed?: number;
 }): VsbVideoResult {
@@ -188,7 +189,8 @@ export function simulateVsbTvTransmission(params: {
   for (let i = 0; i < n; i++) sigPow += txI[i] * txI[i] + txQ[i] * txQ[i];
   sigPow /= Math.max(1, n);
 
-  const snrLin = Math.pow(10, Math.max(-10, Math.min(55, params.snrPreDB)) / 10);
+  const pictureLocked = params.pictureLocked ?? true;
+  const snrLin = Math.pow(10, Math.max(-30, Math.min(55, params.snrPreDB)) / 10);
   const noiseStdPerDim = Math.sqrt((Math.max(1e-4, sigPow) / snrLin) * 0.5);
   const randNormal = createSeededGaussian(params.noiseSeed ?? 2026);
 
@@ -202,8 +204,10 @@ export function simulateVsbTvTransmission(params: {
       si = 0.85 * si + 0.32 * txI[i - ghostShift];
       sq = 0.85 * sq + 0.32 * txQ[i - ghostShift];
     }
-    rxI[i] = si + randNormal() * noiseStdPerDim;
-    rxQ[i] = sq + randNormal() * noiseStdPerDim;
+    const noiseI = randNormal();
+    const noiseQ = randNormal();
+    rxI[i] = pictureLocked ? si + noiseI * noiseStdPerDim : noiseI * 0.65;
+    rxQ[i] = pictureLocked ? sq + noiseQ * noiseStdPerDim : noiseQ * 0.65;
   }
 
   // Receiver IF selectivity low-pass effect in scanline FFT domain if rxBandwidthKHz < 160

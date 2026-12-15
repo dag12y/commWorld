@@ -794,9 +794,8 @@ export function runEndToEndSignalSession(params: {
         : -40;
 
   // 8. Build compact 512-point visual preview slice
-  const previewCount = 512;
-  const windowSamples = Math.min(n, Math.round(0.025 * fs)); // 25 ms inspection window
-  const offset = n > windowSamples * 2 ? Math.floor(n * 0.2) : 0;
+  const previewCount = Math.min(n, 512);
+  const offset = n > previewCount * 2 ? Math.floor(n * 0.2) : 0;
   const visualCarrierHz = 3600;
 
   const timeAxisMs: number[] = [];
@@ -815,10 +814,7 @@ export function runEndToEndSignalSession(params: {
   const pllPhaseErrorRad: number[] = [];
 
   for (let p = 0; p < previewCount; p++) {
-    const idx = Math.min(
-      n - 1,
-      offset + Math.floor((p / (previewCount - 1)) * (windowSamples - 1))
-    );
+    const idx = offset + p;
     const prevIdx = Math.max(0, idx - 1);
     const tSec = idx / fs;
     const wcT = 2 * Math.PI * visualCarrierHz * tSec;

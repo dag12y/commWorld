@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Maximize2, Pause, Play, Square } from 'lucide-react';
 import { commAudioEngine } from './audio/CommAudioEngine';
 import { DeviceInspector } from './components/DeviceInspector';
@@ -23,7 +23,7 @@ const SIM_MODES: Array<{ id: SimMode; label: string }> = [
   { id: 'analysis', label: 'Analysis' },
 ];
 
-export default function App() {
+export default function App({ courseBar }: { courseBar?: ReactNode }) {
   const simMode = useCommStore((s) => s.simMode);
   const setSimMode = useCommStore((s) => s.setSimMode);
   const zenMode = useCommStore((s) => s.zenMode);
@@ -89,6 +89,12 @@ export default function App() {
           st.setStudioRecorderOpen(false);
         } else if (st.activeSection !== 'world') {
           st.setActiveSection('world');
+        } else if (st.followSignalActive) {
+          st.stopFollowSignal();
+        } else if (st.rxXrayOpen) {
+          st.closeReceiverXray();
+        } else if (st.activeRoom !== 'outside') {
+          st.exitBuilding();
         }
       }
     };
@@ -149,6 +155,7 @@ export default function App() {
 
   return (
     <div className="w-screen h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden">
+      {courseBar}
       <TopNavBar />
 
       <main className="relative flex-1 w-full overflow-hidden">
@@ -157,14 +164,14 @@ export default function App() {
 
         {/* Floating Non-Obstructing HUD */}
         {!zenMode && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3">
+          <div className="pointer-events-none absolute inset-0 p-3">
             {/* Top Row: Left Rail + Mode Bar + Follow My Signal + Right Inspector */}
             <div className="flex items-start justify-between gap-3">
               {/* Left Rail & Mode Bar & Guided Journey */}
-              <div className="flex items-start gap-2.5">
+              <div className="flex min-w-0 items-start gap-2.5">
                 <LeftToolbar />
 
-                <div className="flex flex-col gap-2">
+                <div className="flex min-w-0 flex-col gap-2">
                   {/* Simulation Modes & Compact Session Audio Mini-Player */}
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="pointer-events-auto hidden sm:flex items-center gap-0.5 p-1 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-sm">
@@ -296,7 +303,7 @@ export default function App() {
             </div>
 
             {/* Bottom Row: Minimap + Expandable Engineering Drawer */}
-            <div className="flex items-end gap-3">
+            <div className="absolute inset-x-3 bottom-3 flex items-end gap-3">
               <div className="hidden lg:block shrink-0">
                 <MiniMap />
               </div>

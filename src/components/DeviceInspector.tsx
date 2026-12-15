@@ -120,7 +120,7 @@ export const DeviceInspector: React.FC = () => {
   };
 
   return (
-    <aside className="pointer-events-auto w-88 max-h-[calc(100vh-8rem)] flex flex-col rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+    <aside className="pointer-events-auto w-88 max-w-[44vw] shrink-0 max-h-[calc(100dvh-8rem)] flex flex-col rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
       {/* Header */}
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
         <div className="min-w-0">
@@ -284,7 +284,9 @@ export const DeviceInspector: React.FC = () => {
                   Analog Modulation (Ch. 2–3)
                 </span>
                 <span className="font-mono text-[11px] text-slate-500">
-                  BW {computeOccupiedBandwidthKHz(tx)} kHz
+                  <span title="Theoretical bandwidth for the reference tone. Use the spectrum to inspect an audio file.">
+                    Nominal BW {computeOccupiedBandwidthKHz(tx)} kHz
+                  </span>
                 </span>
               </div>
               <div className="grid grid-cols-6 gap-1">
@@ -318,7 +320,8 @@ export const DeviceInspector: React.FC = () => {
                 type="range"
                 min={0.54}
                 max={108}
-                step={0.05}
+                step={0.01}
+                aria-label="Carrier Frequency"
                 value={tx.carrierFreqMHz}
                 onChange={(e) =>
                   updateTransmitter(tx.id, { carrierFreqMHz: Number(e.target.value) })
@@ -417,14 +420,14 @@ export const DeviceInspector: React.FC = () => {
                   <div>
                     <div className="flex justify-between mb-1">
                       <span className="text-slate-600 dark:text-slate-400">Carrier Amplitude Ac</span>
-                      <span className="font-mono">{tx.carrierAmplitudeAc.toFixed(2)}</span>
+                      <span className="font-mono">{(tx.carrierAmplitudeAc ?? 1).toFixed(2)}</span>
                     </div>
                     <input
                       type="range"
                       min={0.5}
                       max={2.0}
                       step={0.1}
-                      value={tx.carrierAmplitudeAc}
+                      value={tx.carrierAmplitudeAc ?? 1}
                       onChange={(e) =>
                         updateTransmitter(tx.id, { carrierAmplitudeAc: Number(e.target.value) })
                       }
@@ -471,7 +474,7 @@ export const DeviceInspector: React.FC = () => {
                       VSB Vestige Ratio (α_v)
                     </span>
                     <span className="font-mono font-semibold">
-                      {Math.round(tx.vsbVestigeRatio * 100)}%
+                      {Math.round((tx.vsbVestigeRatio ?? 0.25) * 100)}%
                     </span>
                   </div>
                   <input
@@ -479,7 +482,7 @@ export const DeviceInspector: React.FC = () => {
                     min={0.05}
                     max={0.5}
                     step={0.05}
-                    value={tx.vsbVestigeRatio}
+                    value={tx.vsbVestigeRatio ?? 0.25}
                     onChange={(e) =>
                       updateTransmitter(tx.id, { vsbVestigeRatio: Number(e.target.value) })
                     }
@@ -744,7 +747,8 @@ export const DeviceInspector: React.FC = () => {
                     type="range"
                     min={0.54}
                     max={108}
-                    step={0.05}
+                    step={0.01}
+                    aria-label="Tuned Frequency"
                     value={rx.tunedFreqMHz}
                     onChange={(e) =>
                       updateReceiver(rx.id, { tunedFreqMHz: Number(e.target.value) })
@@ -764,8 +768,8 @@ export const DeviceInspector: React.FC = () => {
                       Fine Tuning Offset (SSB Pitch)
                     </span>
                     <span className="font-mono font-semibold tabular-nums">
-                      {rx.fineTuningOffsetHz > 0 ? '+' : ''}
-                      {rx.fineTuningOffsetHz} Hz
+                      {(rx.fineTuningOffsetHz ?? 0) > 0 ? '+' : ''}
+                      {rx.fineTuningOffsetHz ?? 0} Hz
                     </span>
                   </div>
                   <input
@@ -773,7 +777,7 @@ export const DeviceInspector: React.FC = () => {
                     min={-1500}
                     max={1500}
                     step={25}
-                    value={rx.fineTuningOffsetHz}
+                    value={rx.fineTuningOffsetHz ?? 0}
                     onChange={(e) =>
                       updateReceiver(rx.id, { fineTuningOffsetHz: Number(e.target.value) })
                     }
@@ -1026,7 +1030,8 @@ export const DeviceInspector: React.FC = () => {
                 <input
                   type="range"
                   min={0}
-                  max={40}
+                  max={120}
+                  aria-label="Extra Channel Noise"
                   step={1}
                   value={channelEnv.extraNoiseDB}
                   onChange={(e) =>

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export interface SignalTrace {
   label: string;
@@ -28,11 +28,20 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const [width, setWidth] = useState(0);
+
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || xAxis.length < 2) return;
+    if (!canvas) return;
+    const observer = new ResizeObserver(() => setWidth(canvas.clientWidth));
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !width || xAxis.length < 2) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = canvas.clientWidth || 520;
     canvas.width = width * dpr;
     canvas.height = height * dpr;
     const ctx = canvas.getContext('2d');
@@ -63,7 +72,7 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     }
 
     const xMin = xAxis[0];
-    const xMax = xAxis[xAxis.length - 1] || 1;
+    const xMax = xAxis[xAxis.length - 1];
     const mapX = (xVal: number) =>
       padL + ((xVal - xMin) / Math.max(1e-6, xMax - xMin)) * plotW;
     const mapY = (yVal: number) =>
@@ -132,14 +141,15 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     ctx.fillStyle = dark ? '#94a3b8' : '#64748b';
     ctx.font = '10px "IBM Plex Mono", monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(maxY.toFixed(1), padL - 6, padT + 8);
-    ctx.fillText(minY.toFixed(1), padL - 6, padT + plotH);
+    const precision = Math.max(1, Math.min(4, Math.ceil(-Math.log10(maxY - minY)) + 1));
+    ctx.fillText(maxY.toFixed(precision), padL - 6, padT + 8);
+    ctx.fillText(minY.toFixed(precision), padL - 6, padT + plotH);
 
     ctx.textAlign = 'left';
     ctx.fillText(`${xMin.toFixed(1)} ${xUnit}`, padL, height - 6);
     ctx.textAlign = 'right';
     ctx.fillText(`${xMax.toFixed(2)} ${xUnit}`, width - padR, height - 6);
-  }, [xAxis, xUnit, traces, yRange, height, dark, samplePoints]);
+  }, [xAxis, xUnit, traces, yRange, height, dark, samplePoints, width]);
 
   return (
     <canvas

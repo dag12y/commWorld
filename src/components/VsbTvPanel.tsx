@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Tv, Upload } from 'lucide-react';
 import { rgbaToGrayscaleFrame, VsbTestPatternId } from '../engine/vsbVideo';
 import { useCommStore } from '../store/useCommStore';
@@ -26,6 +26,8 @@ export const VsbTvPanel: React.FC<VsbTvPanelProps> = ({ compact = false }) => {
   const channelEnv = useCommStore((s) => s.channelEnv);
   const updateChannelEnv = useCommStore((s) => s.updateChannelEnv);
   const theme = useCommStore((s) => s.theme);
+  const tvRx = useCommStore((s) => s.receivers.find((r) => r.id === 'rx-tv'));
+  const [uploadError, setUploadError] = useState('');
 
   const srcCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const recCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -53,9 +55,14 @@ export const VsbTvPanel: React.FC<VsbTvPanelProps> = ({ compact = false }) => {
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
+    setUploadError('');
     const reader = new FileReader();
+    const showError = () => setUploadError('Could not open this image. Try a PNG or JPEG file.');
+    reader.onerror = showError;
     reader.onload = () => {
       const img = new Image();
+      img.onerror = showError;
       img.onload = () => {
         const off = document.createElement('canvas');
         off.width = 64;
@@ -111,6 +118,18 @@ export const VsbTvPanel: React.FC<VsbTvPanelProps> = ({ compact = false }) => {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+        <button
+          onClick={() => updateTransmitter(tvTx.id, { enabled: !tvTx.enabled })}
+          aria-pressed={tvTx.enabled}
+          className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+        >
+          {tvTx.enabled ? 'Take TV Off Air' : 'Broadcast TV Picture'}
+        </button>
+        <span role="status">{tvTx.enabled ? 'TV transmitter on air' : 'TV transmitter off air'}</span>
+        {tvRx && <span className="font-mono">RX {tvRx.tunedFreqMHz.toFixed(2)} MHz</span>}
+      </div>
+
       {/* Pattern Presets & Custom Image Upload */}
       <div className="flex flex-wrap items-center gap-1.5">
         {PATTERNS.map((p) => (
@@ -141,6 +160,8 @@ export const VsbTvPanel: React.FC<VsbTvPanelProps> = ({ compact = false }) => {
           className="hidden"
         />
       </div>
+
+      {uploadError && <p role="alert" className="text-rose-600">{uploadError}</p>}
 
       {/* VSB Vestige Ratio & Ghosting Controls */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
