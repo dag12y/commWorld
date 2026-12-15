@@ -10,6 +10,13 @@ import {
  * Documented conversion between miniature 3D Signal Valley coordinates and physical RF distance.
  * 1 world unit = 50 meters = 0.05 kilometers.
  * Across Signal Valley (~140 units wide), radio links span 0.2 km to ~5.5 km.
+ *
+ * Propagation Model Assumptions & Limitations:
+ * - Free-Space Path Loss (FSPL) uses the exact far-field Friis equation for d >= 5 m.
+ * - For medium-frequency (MF, 0.54–1.6 MHz) AM broadcasting, free-space loss is used as
+ *   a simplified educational approximation and does not model MF ground-wave or ionospheric skywave.
+ * - Terrain & building blockage uses a simplified educational obstacle attenuation heuristic
+ *   along the direct 3D ray rather than full electromagnetic knife-edge Fresnel-Kirchhoff diffraction.
  */
 export const WORLD_UNIT_TO_METERS = 50;
 export const WORLD_UNIT_TO_KM = 0.05;

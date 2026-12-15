@@ -1,26 +1,28 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  DoorOpen,
+  Layers,
   Mic,
   PanelRightClose,
   PanelRightOpen,
   Radio,
-  Upload,
   Volume2,
 } from 'lucide-react';
-import { commAudioEngine } from '../audio/CommAudioEngine';
-import {
-  computeOccupiedBandwidthKHz,
-  evaluateLinkBudget,
-  wattsToDBm,
-} from '../engine/channel';
+import { computeOccupiedBandwidthKHz, wattsToDBm } from '../engine/channel';
 import {
   AnalogModulationScheme,
   DigitalModulationScheme,
   MessageSourceType,
 } from '../engine/types';
-import { useCommStore } from '../store/useCommStore';
+import {
+  ActiveRoomId,
+  RX_XRAY_BLOCKS,
+  selectActiveSimulationSnapshot,
+  useCommStore,
+} from '../store/useCommStore';
+import { ReceiverComparisonPanel } from './ReceiverComparisonPanel';
 
 const STATUS_META: Record<string, { label: string; cls: string }> = {
   clear: {
@@ -50,34 +52,41 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
 };
 
 export const DeviceInspector: React.FC = () => {
-  const inspectorOpen = useCommStore((s) => s.inspectorOpen);
-  const setInspectorOpen = useCommStore((s) => s.setInspectorOpen);
-  const selectedObjectId = useCommStore((s) => s.selectedObjectId);
-  const transmitters = useCommStore((s) => s.transmitters);
-  const receivers = useCommStore((s) => s.receivers);
-  const selectedTxId = useCommStore((s) => s.selectedTxId);
-  const selectedRxId = useCommStore((s) => s.selectedRxId);
-  const channelEnv = useCommStore((s) => s.channelEnv);
-  const signalViz = useCommStore((s) => s.signalViz);
-  const simMode = useCommStore((s) => s.simMode);
-  const audioPlaying = useCommStore((s) => s.audioPlaying);
-  const audioListenMode = useCommStore((s) => s.audioListenMode);
-  const audioStatusMessage = useCommStore((s) => s.audioStatusMessage);
-
-  const selectObject = useCommStore((s) => s.selectObject);
-  const updateTransmitter = useCommStore((s) => s.updateTransmitter);
-  const updateReceiver = useCommStore((s) => s.updateReceiver);
-  const updateChannelEnv = useCommStore((s) => s.updateChannelEnv);
-  const updateSignalViz = useCommStore((s) => s.updateSignalViz);
-  const setSimMode = useCommStore((s) => s.setSimMode);
-  const setAudioPlaying = useCommStore((s) => s.setAudioPlaying);
-  const setAudioListenMode = useCommStore((s) => s.setAudioListenMode);
-  const setCustomAudioBuffer = useCommStore((s) => s.setCustomAudioBuffer);
-  const setAudioStatusMessage = useCommStore((s) => s.setAudioStatusMessage);
+  const state = useCommStore();
+  const {
+    inspectorOpen,
+    setInspectorOpen,
+    selectedObjectId,
+    transmitters,
+    receivers,
+    channelEnv,
+    signalViz,
+    activeRoom,
+    enterRoom,
+    exitBuilding,
+    rxXrayOpen,
+    openReceiverXray,
+    closeReceiverXray,
+    rxExplodedFactor,
+    setRxExplodedFactor,
+    selectedRxBlockId,
+    selectRxBlock,
+    audioSource,
+    conditionerConfig,
+    updateConditionerConfig,
+    rxDspConfig,
+    updateRxDspConfig,
+    regenerateNoiseSeed,
+    setStudioRecorderOpen,
+    selectObject,
+    updateTransmitter,
+    updateReceiver,
+    updateChannelEnv,
+    updateSignalViz,
+  } = state;
 
   const [eduOpen, setEduOpen] = useState(false);
   const [channelOpen, setChannelOpen] = useState(true);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!inspectorOpen) {
     return (
@@ -91,45 +100,22 @@ export const DeviceInspector: React.FC = () => {
     );
   }
 
-  const tx = transmitters.find((t) => t.id === selectedTxId) ?? transmitters[0];
-  const rx = receivers.find((r) => r.id === selectedRxId) ?? receivers[0];
+  const { tx, rx, link, session } = selectActiveSimulationSnapshot(state);
   const isRxSelected = receivers.some((r) => r.id === selectedObjectId);
-  const link = evaluateLinkBudget(tx, rx, channelEnv);
   const statusInfo = STATUS_META[link.status] ?? STATUS_META.clear;
+  const activeRxBlock =
+    RX_XRAY_BLOCKS.find((b) => b.id === selectedRxBlockId) ?? RX_XRAY_BLOCKS[6];
 
-  const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const samples = await commAudioEngine.loadAudioFile(file);
-      setCustomAudioBuffer(samples);
-      updateTransmitter(tx.id, { messageSource: 'audio_file' });
-      setAudioStatusMessage(`Loaded audio file: ${file.name}`);
-      if (!audioPlaying) {
-        commAudioEngine.start({ ...tx, messageSource: 'audio_file' });
-        setAudioPlaying(true);
-      }
-    } catch {
-      setAudioStatusMessage('Could not decode audio file.');
-    }
-  };
-
-  const handleEnableMic = async () => {
-    const ok = await commAudioEngine.enableMicrophone();
-    if (ok) {
-      updateTransmitter(tx.id, { messageSource: 'mic' });
-      setAudioStatusMessage('Microphone connected to baseband modulator.');
-      if (!audioPlaying) {
-        commAudioEngine.start({ ...tx, messageSource: 'mic' });
-        setAudioPlaying(true);
-      }
-    } else {
-      setAudioStatusMessage('Microphone permission denied or unavailable.');
-    }
-  };
+  const stationRooms: Array<{ id: ActiveRoomId; label: string }> = [
+    { id: 'outside', label: 'Outside' },
+    { id: 'studio_reception', label: 'Lobby' },
+    { id: 'studio_booth', label: 'Booth' },
+    { id: 'control_room', label: 'Control' },
+    { id: 'tx_room', label: 'TX Room' },
+  ];
 
   return (
-    <aside className="pointer-events-auto w-80 max-h-[calc(100vh-8rem)] flex flex-col rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+    <aside className="pointer-events-auto w-84 max-h-[calc(100vh-8rem)] flex flex-col rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
       {/* Header */}
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
         <div className="min-w-0">
@@ -207,23 +193,50 @@ export const DeviceInspector: React.FC = () => {
         {!isRxSelected ? (
           /* TRANSMITTER CONTROLS */
           <div className="space-y-3.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-slate-700 dark:text-slate-200">
-                Broadcast Status
-              </span>
-              <div className="flex items-center gap-2">
-                {tx.id === 'tx-radio' && (
+            {/* Enterable Studio Rooms Prompt for tx-radio */}
+            {tx.id === 'tx-radio' && (
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span className="flex items-center gap-1">
+                    <DoorOpen className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Enter Radio Station</span>
+                  </span>
                   <button
-                    onClick={() => setSimMode(simMode === 'xray' ? 'explore' : 'xray')}
-                    className={`px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
-                      simMode === 'xray'
-                        ? 'bg-amber-500 text-white border-amber-600'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    onClick={() => updateTransmitter(tx.id, { enabled: !tx.enabled })}
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
+                      tx.enabled
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                     }`}
                   >
-                    {simMode === 'xray' ? 'Exit Cutaway' : 'Studio Cutaway'}
+                    {tx.enabled ? 'ON AIR' : 'OFF'}
                   </button>
-                )}
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {stationRooms.map((rm) => (
+                    <button
+                      key={rm.id}
+                      onClick={() =>
+                        rm.id === 'outside' ? exitBuilding() : enterRoom(rm.id)
+                      }
+                      className={`py-1 rounded text-[10px] font-semibold border cursor-pointer ${
+                        activeRoom === rm.id
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {rm.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {tx.id !== 'tx-radio' && (
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  Transmitter Power State
+                </span>
                 <button
                   onClick={() => updateTransmitter(tx.id, { enabled: !tx.enabled })}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
@@ -235,7 +248,7 @@ export const DeviceInspector: React.FC = () => {
                   {tx.enabled ? 'On Air' : 'Off'}
                 </button>
               </div>
-            </div>
+            )}
 
             {/* Signal Domain: Analog vs Digital */}
             <div className="space-y-1.5">
@@ -388,9 +401,7 @@ export const DeviceInspector: React.FC = () => {
             {!tx.isDigital && tx.modulation === 'AM' && (
               <div>
                 <div className="flex justify-between mb-1">
-                  <span className="text-slate-600 dark:text-slate-400">
-                    Modulation Index (μ)
-                  </span>
+                  <span className="text-slate-600 dark:text-slate-400">Modulation Index (μ)</span>
                   <span
                     className={`font-mono font-semibold tabular-nums ${
                       tx.modulationIndex > 1 ? 'text-rose-600 dark:text-rose-400' : ''
@@ -460,17 +471,30 @@ export const DeviceInspector: React.FC = () => {
               </div>
             )}
 
-            {/* Baseband Audio / Message Source */}
+            {/* Studio Voice / Audio Source & Conditioner */}
             {!tx.isDigital ? (
               <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-700 dark:text-slate-200">
-                    Audio / Message Source
+                    Studio Audio & Conditioner
                   </span>
                   <span className="font-mono text-[11px] text-slate-500">
                     BW {computeOccupiedBandwidthKHz(tx)} kHz
                   </span>
                 </div>
+
+                <button
+                  onClick={() => setStudioRecorderOpen(true)}
+                  className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  <span>Record Voice or Upload Audio</span>
+                </button>
+
+                <div className="text-[11px] text-slate-500 truncate">
+                  Active clip: <strong className="text-slate-700 dark:text-slate-300">{audioSource.label}</strong>
+                </div>
+
                 <select
                   value={tx.messageSource}
                   onChange={(e) =>
@@ -480,63 +504,56 @@ export const DeviceInspector: React.FC = () => {
                   }
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100"
                 >
-                  <option value="voice_demo">Station Demo Jingle</option>
+                  <option value="voice_demo">Station Demo Chime</option>
                   <option value="sine">Pure Sine Tone</option>
                   <option value="square">Square Wave (Odd Harmonics)</option>
                   <option value="triangle">Triangle Wave</option>
                   <option value="composite">Composite 3-Tone Signal</option>
                   <option value="audio_file">Uploaded Audio File</option>
-                  <option value="mic">Live Microphone Input</option>
+                  <option value="mic">Recorded Voice</option>
                 </select>
 
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="audio/*"
-                    onChange={handleAudioUpload}
-                    className="hidden"
-                  />
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload Audio</span>
-                  </button>
-                  <button
-                    onClick={handleEnableMic}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium cursor-pointer"
-                  >
-                    <Mic className="w-3.5 h-3.5" />
-                    <span>Use Mic</span>
-                  </button>
-                </div>
-
-                {audioStatusMessage && (
-                  <p className="text-[11px] text-sky-700 dark:text-sky-300">
-                    {audioStatusMessage}
-                  </p>
-                )}
-
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="text-slate-600 dark:text-slate-400">
-                      Message Freq (fm)
-                    </span>
-                    <span className="font-mono tabular-nums">{tx.messageFreqHz} Hz</span>
+                {/* Conditioner Preamp & LPF */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between mb-1">
+                      <span className="text-slate-500">Preamp Gain</span>
+                      <span className="font-mono">{conditionerConfig.inputGain.toFixed(1)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.3}
+                      max={2.0}
+                      step={0.1}
+                      value={conditionerConfig.inputGain}
+                      onChange={(e) =>
+                        updateConditionerConfig({ inputGain: Number(e.target.value) })
+                      }
+                      className="w-full accent-emerald-600"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={150}
-                    max={5000}
-                    step={50}
-                    value={tx.messageFreqHz}
-                    onChange={(e) =>
-                      updateTransmitter(tx.id, { messageFreqHz: Number(e.target.value) })
-                    }
-                    className="w-full accent-sky-600"
-                  />
+                  <div>
+                    <div className="flex justify-between mb-1">
+                      <span className="text-slate-500">Audio LPF</span>
+                      <span className="font-mono">{(conditionerConfig.lowPassHz / 1000).toFixed(1)}k</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1200}
+                      max={8000}
+                      step={200}
+                      value={conditionerConfig.lowPassHz}
+                      onChange={(e) =>
+                        updateConditionerConfig({ lowPassHz: Number(e.target.value) })
+                      }
+                      className="w-full accent-emerald-600"
+                    />
+                  </div>
+                </div>
+                <div className="text-[10px] font-mono text-slate-500 flex justify-between">
+                  <span>Peak: {session.conditionerStats.peak}</span>
+                  <span>RMS: {session.conditionerStats.rms}</span>
+                  <span>Clipped: {session.conditionerStats.clippedSamples}</span>
                 </div>
               </div>
             ) : (
@@ -571,12 +588,89 @@ export const DeviceInspector: React.FC = () => {
             )}
           </div>
         ) : (
-          /* RECEIVER CONTROLS & LIVE LINK MEASUREMENTS */
+          /* RECEIVER CONTROLS, X-RAY ARCHITECTURE & AUDIO COMPARISON */
           <div className="space-y-3.5">
             <div className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center justify-between ${statusInfo.cls}`}>
               <span>{statusInfo.label}</span>
               <span className="font-mono tabular-nums">{link.snrPostDB.toFixed(1)} dB SNR</span>
             </div>
+
+            {/* Contextual Action Prompts: Receiver X-Ray & Living Room */}
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => (rxXrayOpen ? closeReceiverXray() : openReceiverXray(rx.id))}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold border cursor-pointer ${
+                  rxXrayOpen
+                    ? 'bg-amber-500 text-white border-amber-600'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{rxXrayOpen ? 'Close Receiver X-Ray' : 'Open Receiver X-Ray'}</span>
+              </button>
+              {rx.id === 'rx-home' && (
+                <button
+                  onClick={() =>
+                    activeRoom === 'living_room'
+                      ? exitBuilding()
+                      : enterRoom('living_room')
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  {activeRoom === 'living_room' ? 'Exit' : 'Enter Room'}
+                </button>
+              )}
+            </div>
+
+            {/* Receiver X-Ray Exploded Architecture Inspector */}
+            {rxXrayOpen && (
+              <div className="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span>Receiver Exploded Architecture</span>
+                  <span className="font-mono">{Math.round(rxExplodedFactor * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={rxExplodedFactor}
+                  onChange={(e) => setRxExplodedFactor(Number(e.target.value))}
+                  className="w-full accent-amber-500"
+                />
+                <div className="grid grid-cols-5 gap-1">
+                  {RX_XRAY_BLOCKS.map((blk) => (
+                    <button
+                      key={blk.id}
+                      onClick={() => selectRxBlock(blk.id)}
+                      title={blk.name}
+                      style={{
+                        borderColor: selectedRxBlockId === blk.id ? blk.color : undefined,
+                      }}
+                      className={`py-1 rounded text-[10px] font-semibold border cursor-pointer ${
+                        selectedRxBlockId === blk.id
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {blk.order}
+                    </button>
+                  ))}
+                </div>
+                <div className="text-[11px] space-y-1 pt-1">
+                  <div className="font-bold text-slate-900 dark:text-white">
+                    {activeRxBlock.order}. {activeRxBlock.name}
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300">{activeRxBlock.purpose}</p>
+                  <div className="text-[10px] text-slate-500">
+                    In: {activeRxBlock.inputLabel} → Out: {activeRxBlock.outputLabel}
+                  </div>
+                  <div className="font-mono text-[10px] bg-white dark:bg-slate-900 px-2 py-1 rounded border border-slate-200 dark:border-slate-800">
+                    {activeRxBlock.equation}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Tuned Frequency */}
             <div>
@@ -607,8 +701,46 @@ export const DeviceInspector: React.FC = () => {
               </div>
             </div>
 
+            {/* Receiver Selectivity Bandwidth & Noise Figure */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="flex justify-between mb-1">
+                  <span className="text-slate-600 dark:text-slate-400">Bandwidth</span>
+                  <span className="font-mono">{rx.bandwidthKHz} kHz</span>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={400}
+                  step={5}
+                  value={rx.bandwidthKHz}
+                  onChange={(e) =>
+                    updateReceiver(rx.id, { bandwidthKHz: Number(e.target.value) })
+                  }
+                  className="w-full accent-cyan-600"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between mb-1">
+                  <span className="text-slate-600 dark:text-slate-400">Noise Fig</span>
+                  <span className="font-mono">{rx.noiseFigureDB.toFixed(1)} dB</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={14}
+                  step={0.5}
+                  value={rx.noiseFigureDB}
+                  onChange={(e) =>
+                    updateReceiver(rx.id, { noiseFigureDB: Number(e.target.value) })
+                  }
+                  className="w-full accent-cyan-600"
+                />
+              </div>
+            </div>
+
             {/* Quantitative RF Link Budget Readouts */}
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className="grid grid-cols-2 gap-2">
               <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 <div className="text-[10px] text-slate-500">Distance</div>
                 <div className="font-mono font-semibold tabular-nums">
@@ -635,89 +767,82 @@ export const DeviceInspector: React.FC = () => {
               </div>
             </div>
 
-            {!link.lineOfSightClear && link.obstructingFeatures.length > 0 && (
-              <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                Obstructed by: {link.obstructingFeatures.join(', ')}
-              </p>
-            )}
+            {/* AM Detector Selector & LO Phase Offset */}
+            {!tx.isDigital && (tx.modulation === 'AM' || tx.modulation === 'DSB-SC' || tx.modulation === 'SSB') && (
+              <div className="space-y-2">
+                {tx.modulation === 'AM' && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600 dark:text-slate-400">AM Detector</span>
+                    <div className="flex rounded-md border border-slate-200 dark:border-slate-700 overflow-hidden">
+                      <button
+                        onClick={() => updateReceiver(rx.id, { amDetector: 'envelope' })}
+                        className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                          rx.amDetector === 'envelope'
+                            ? 'bg-sky-600 text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Envelope
+                      </button>
+                      <button
+                        onClick={() => updateReceiver(rx.id, { amDetector: 'synchronous' })}
+                        className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                          rx.amDetector === 'synchronous'
+                            ? 'bg-sky-600 text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        Coherent
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-            {/* AM Detector Selector & Audio Controls */}
-            {!tx.isDigital && tx.modulation === 'AM' && (
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600 dark:text-slate-400">AM Detector</span>
-                <div className="flex rounded-md border border-slate-200 dark:border-slate-700 overflow-hidden">
-                  <button
-                    onClick={() => updateReceiver(rx.id, { amDetector: 'envelope' })}
-                    className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
-                      rx.amDetector === 'envelope'
-                        ? 'bg-sky-600 text-white'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Envelope
-                  </button>
-                  <button
-                    onClick={() => updateReceiver(rx.id, { amDetector: 'synchronous' })}
-                    className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
-                      rx.amDetector === 'synchronous'
-                        ? 'bg-sky-600 text-white'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Synchronous
-                  </button>
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-slate-600 dark:text-slate-400">LO Phase Offset</span>
+                    <span className="font-mono">
+                      {Math.round((rxDspConfig.loPhaseOffsetRad * 180) / Math.PI)}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.57}
+                    step={0.05}
+                    value={rxDspConfig.loPhaseOffsetRad}
+                    onChange={(e) =>
+                      updateRxDspConfig({ loPhaseOffsetRad: Number(e.target.value) })
+                    }
+                    className="w-full accent-violet-600"
+                  />
                 </div>
               </div>
             )}
 
-            {/* Audio Listen Comparison */}
-            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold flex items-center gap-1.5">
-                  <Volume2 className="w-3.5 h-3.5 text-sky-600" />
-                  <span>Audio Monitor</span>
-                </span>
-                <div className="flex rounded-md border border-slate-200 dark:border-slate-700 overflow-hidden">
-                  <button
-                    onClick={() => setAudioListenMode('recovered')}
-                    className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
-                      audioListenMode === 'recovered'
-                        ? 'bg-sky-600 text-white'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Recovered
-                  </button>
-                  <button
-                    onClick={() => setAudioListenMode('transmitted')}
-                    className={`px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
-                      audioListenMode === 'transmitted'
-                        ? 'bg-sky-600 text-white'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Transmitted
-                  </button>
-                </div>
-              </div>
+            {/* Volume */}
+            <div className="flex items-center gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+              <Volume2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+              <span className="text-slate-500">Volume</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={rx.volume}
+                onChange={(e) =>
+                  updateReceiver(rx.id, { volume: Number(e.target.value) })
+                }
+                className="flex-1 accent-sky-600"
+              />
+              <span className="font-mono w-9 text-right tabular-nums">
+                {Math.round(rx.volume * 100)}%
+              </span>
+            </div>
 
-              <div className="flex items-center gap-2">
-                <span className="text-slate-500 w-12">Volume</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={rx.volume}
-                  onChange={(e) =>
-                    updateReceiver(rx.id, { volume: Number(e.target.value) })
-                  }
-                  className="flex-1 accent-sky-600"
-                />
-                <span className="font-mono w-9 text-right tabular-nums">
-                  {Math.round(rx.volume * 100)}%
-                </span>
-              </div>
+            {/* Real DSP Audio Comparison & WAV Export */}
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+              <ReceiverComparisonPanel compact />
             </div>
           </div>
         )}
@@ -730,7 +855,7 @@ export const DeviceInspector: React.FC = () => {
           >
             <span className="flex items-center gap-1.5">
               <Radio className="w-3.5 h-3.5 text-sky-600" />
-              <span>Channel & Signal Vision</span>
+              <span>Channel, Interference & Waves</span>
             </span>
             {channelOpen ? (
               <ChevronDown className="w-4 h-4" />
@@ -744,7 +869,15 @@ export const DeviceInspector: React.FC = () => {
               <div>
                 <div className="flex justify-between mb-1">
                   <span className="text-slate-600 dark:text-slate-400">Extra Channel Noise</span>
-                  <span className="font-mono tabular-nums">+{channelEnv.extraNoiseDB} dB</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono tabular-nums">+{channelEnv.extraNoiseDB} dB</span>
+                    <button
+                      onClick={regenerateNoiseSeed}
+                      className="text-[10px] text-sky-600 hover:underline cursor-pointer"
+                    >
+                      Re-seed
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="range"
@@ -756,6 +889,18 @@ export const DeviceInspector: React.FC = () => {
                     updateChannelEnv({ extraNoiseDB: Number(e.target.value) })
                   }
                   className="w-full accent-amber-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600 dark:text-slate-400">Adjacent Interference</span>
+                <input
+                  type="checkbox"
+                  checked={rxDspConfig.interferenceEnabled}
+                  onChange={(e) =>
+                    updateRxDspConfig({ interferenceEnabled: e.target.checked })
+                  }
+                  className="accent-rose-600"
                 />
               </div>
 
@@ -795,28 +940,9 @@ export const DeviceInspector: React.FC = () => {
                 />
               </div>
 
-              <div>
-                <div className="flex justify-between mb-1">
-                  <span className="text-slate-600 dark:text-slate-400">Wave Speed / Opacity</span>
-                  <span className="font-mono tabular-nums">
-                    {signalViz.speed.toFixed(1)}×
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.2}
-                  max={2.5}
-                  step={0.1}
-                  value={signalViz.speed}
-                  onChange={(e) =>
-                    updateSignalViz({ speed: Number(e.target.value) })
-                  }
-                  className="w-full accent-sky-600"
-                />
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
-                  Wave animation is slowed for clarity; physical delay ({link.propagationDelayUs} μs) uses c ≈ 3×10⁸ m/s.
-                </p>
-              </div>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                Wave animation is slowed for clarity; physical delay ({link.propagationDelayUs} μs) uses c ≈ 3×10⁸ m/s.
+              </p>
             </div>
           )}
         </div>
@@ -839,27 +965,21 @@ export const DeviceInspector: React.FC = () => {
               {isRxSelected ? (
                 <>
                   <p>
-                    <strong>Role:</strong> Captures incident electromagnetic fields with antenna gain Gr, isolates the tuned channel via a band-pass filter, and recovers baseband audio or symbols.
+                    <strong>Role:</strong> Captures incident EM waves, shifts tuned station frequency to baseband, filters adjacent interference, and reconstructs audio.
                   </p>
                   <p className="font-mono text-[10px] bg-slate-100 dark:bg-slate-800 p-1.5 rounded">
                     Pr = Pt + Gt + Gr − FSPL − L_obs − L_tune
-                  </p>
-                  <p>
-                    <strong>Real life:</strong> Portable FM/AM radios, car tuners, cellular handsets, and satellite ground dishes.
                   </p>
                 </>
               ) : (
                 <>
                   <p>
-                    <strong>Role:</strong> Modulates the baseband message onto a high-frequency carrier, amplifies power to Pt, and radiates energy into Signal Valley.
+                    <strong>Role:</strong> Conditions studio voice/message, modulates onto an RF carrier, amplifies to Pt Watts, and radiates via antenna.
                   </p>
                   <p className="font-mono text-[10px] bg-slate-100 dark:bg-slate-800 p-1.5 rounded">
                     {tx.modulation === 'AM'
                       ? 's(t) = Ac[1 + μm(t)]cos(2πfct)'
                       : 's(t) = Ac cos(2πfct + 2πkf∫m(τ)dτ)'}
-                  </p>
-                  <p>
-                    <strong>Real life:</strong> Regional FM/AM broadcast towers, 4G/5G cellular base stations, and telemetry uplinks.
                   </p>
                 </>
               )}

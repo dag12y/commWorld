@@ -1,0 +1,1616 @@
+# CommWorld 2.0 — Immersive End-to-End Communication Systems Laboratory
+
+## 1. Project objective
+
+Upgrade the existing CommWorld application into a premium, immersive, interactive 3D communication systems educational simulator.
+
+Existing repository:
+https://github.com/dag12y/commWorld
+
+CommWorld currently contains a miniature 3D town, animated characters, radio stations, receivers, communication infrastructure, mathematical simulation modules and engineering analysis tools.
+
+Preserve and improve the existing project. Do not restart from scratch, discard working functionality or create a disconnected application.
+
+The new version must fundamentally improve the educational experience.
+
+The objective is to allow a student to enter a radio broadcasting station, record their own voice or upload an audio file, process that information through an actual communication system, broadcast the signal, follow it through the environment, observe channel impairments, receive it at a radio device, demodulate it and listen to the recovered audio.
+
+The student must be able to see, hear, inspect and understand every transformation of their signal.
+
+This is a university-level communication systems laboratory presented as a beautiful animated 3D world.
+
+It must not be merely a decorative world with independent mathematical graphs.
+
+The 3D world, devices, circuits, audio, waveforms, measurements and mathematical engine must represent one connected communication system.
+
+---
+
+## 2. Core experience: Follow My Signal
+
+Introduce a flagship experience called **Follow My Signal**.
+
+The complete signal journey is:
+
+Human voice or uploaded audio
+→ Microphone or digital audio input
+→ Audio signal conditioning
+→ Message signal
+→ Carrier generation
+→ Modulation
+→ RF amplification
+→ Transmission line
+→ Transmitting antenna
+→ Communication medium
+→ Attenuation, noise and interference
+→ Receiving antenna
+→ Receiver tuning
+→ RF filtering
+→ Demodulation
+→ Audio reconstruction
+→ Audio amplification
+→ Speaker
+→ Recovered audio.
+
+Every stage must:
+
+- Exist as a meaningful interactive object or location in the 3D world.
+- Receive the actual signal data from the previous stage.
+- Perform a scientifically meaningful transformation.
+- Pass its output to the next stage.
+- Provide visual feedback.
+- Allow the student to inspect its input and output.
+- Explain its engineering purpose.
+- Display relevant mathematical equations.
+- Expose meaningful adjustable parameters.
+
+Do not generate unrelated demonstration waveforms for each stage.
+
+If the student records their voice, the recorded signal must be the source of the subsequent modulation, channel processing, demodulation and final audio playback.
+
+The student should be able to recognize their own voice at the receiver.
+
+---
+
+## 3. Visual and artistic direction
+
+Transform the existing primitive-looking miniature environment into a premium stylized animated world.
+
+The visual inspiration is a combination of:
+
+- LEGO-inspired original toy characters.
+- Animal Crossing-style welcoming environments.
+- Miniature handcrafted architectural dioramas.
+- Modern city-building simulation games.
+- Educational engineering animations.
+- High-quality animated films.
+
+Do not use copyrighted character models, logos or proprietary assets.
+
+Create an original visual identity for CommWorld.
+
+### Environment
+
+Include:
+
+- Beautiful green grass with subtle variation.
+- Detailed trees with rounded foliage.
+- Flowers, bushes and landscaped gardens.
+- Sidewalks and pedestrian paths.
+- Curved roads with intersections.
+- Streetlights and street furniture.
+- Colorful residential houses.
+- Public parks.
+- Detailed communication facilities.
+- Rolling hills and mountains.
+- Blue sky and soft clouds.
+- Natural-looking lighting and shadows.
+- Ambient environmental movement.
+
+The world should feel intentionally designed, populated and alive.
+
+Avoid:
+
+- Empty expanses of flat green terrain.
+- Buildings that look like simple untextured cubes.
+- Characters that are barely visible.
+- Excessive fog that hides important details.
+- Oversized transparent signal bubbles that obscure the town.
+- Random decorative spheres.
+- Generic futuristic holograms.
+- Excessive neon effects.
+
+Use soft shadows, ambient occlusion where practical, rounded geometry, coherent materials, balanced colors and carefully composed camera angles.
+
+### Characters
+
+Create appealing animated toy-like characters with:
+
+- Distinct heads and faces.
+- Eyes and facial expressions.
+- Hair, hats and accessories.
+- Rounded torsos.
+- Articulated arms and legs.
+- Different clothing colors.
+- Different occupations.
+- Natural stylized walking animations.
+- Sitting animations.
+- Talking animations.
+- Hand gestures.
+- Radio listening animations.
+- Microphone interaction animations.
+
+Characters should be sufficiently detailed to remain attractive when viewed from close range.
+
+The student should be able to zoom in and see people actually using communication devices.
+
+---
+
+## 4. Redesign Signal Valley
+
+Keep Signal Valley as the central miniature world, but improve its layout and make important buildings enterable.
+
+Include the following connected locations:
+
+### Radio broadcasting facility
+
+The primary educational location.
+
+It must contain:
+
+- Reception area.
+- Broadcasting studio.
+- Audio control room.
+- Transmitter equipment room.
+- Antenna installation.
+- Transmission cables connecting equipment.
+
+### Residential neighborhood
+
+Include:
+
+- Detailed houses.
+- Enterable living rooms.
+- People listening to radios.
+- Rooftop antennas.
+- Indoor radio receivers.
+- Outdoor seating areas.
+
+### Community park
+
+Include:
+
+- Groups of animated people.
+- People sitting on benches.
+- People gathering around a portable radio.
+- Picnic tables.
+- Walking paths.
+- Trees and gardens.
+- A movable portable radio.
+
+### Road network
+
+Include:
+
+- Animated vehicles.
+- A vehicle containing a functioning car radio.
+- Moving receivers whose calculated reception conditions change with position.
+
+### Mountain and rural district
+
+Include:
+
+- Hills and mountains.
+- Remote houses.
+- Rural receivers.
+- Terrain obstructions.
+- Locations suitable for propagation experiments.
+
+Preserve existing cellular, satellite and engineering laboratory districts, but prioritize the complete radio broadcasting experience.
+
+Do not allow secondary districts to distract from completing the flagship signal journey.
+
+---
+
+## 5. Enterable buildings and immersive camera
+
+The student must be able to navigate the world naturally.
+
+Implement:
+
+- Isometric town overview.
+- Orbit controls.
+- Pan and zoom.
+- Smooth object selection.
+- Ground-level viewing.
+- Optional third-person or first-person exploration.
+- Automatic camera transitions.
+- Building entry and exit.
+- Interior inspection.
+- Device close-up inspection.
+- Camera reset.
+- Guided cinematic camera movement.
+
+When the student clicks the radio station:
+
+1. Smoothly approach the building.
+2. Display an Enter Studio interaction.
+3. Transition into the broadcasting studio.
+4. Reveal the detailed interior.
+5. Allow the student to inspect and operate the equipment.
+
+Use removable roofs, cutaway walls, separate interior scenes or another suitable implementation.
+
+The interior must feel like an actual room, not a floating information panel.
+
+Do not simply zoom toward the exterior of a building and call that entering the building.
+
+---
+
+## 6. Broadcasting studio
+
+Create a detailed, interactive 3D radio broadcasting studio.
+
+Include:
+
+- An animated radio presenter.
+- A studio desk.
+- Professional microphones.
+- Microphone stands.
+- Headphones.
+- Audio mixing console.
+- Computer monitors.
+- Speakers.
+- Audio level meters.
+- Acoustic wall panels.
+- Studio lighting.
+- An ON AIR sign.
+- Chairs and other furniture.
+
+The presenter should animate naturally while the student records or plays audio.
+
+The ON AIR sign should respond to the actual broadcast state.
+
+Audio meters should respond to the actual audio samples.
+
+### Microphone interaction
+
+Clicking the microphone must open a contextual recording interface.
+
+Provide three primary audio sources:
+
+1. Record my voice.
+2. Upload an audio file.
+3. Use a generated test signal.
+
+Support common browser-decodable audio formats such as WAV, MP3, OGG and M4A where supported.
+
+For microphone recording:
+
+- Request browser permission only when the user starts recording.
+- Show recording duration.
+- Display a live waveform.
+- Display input level.
+- Allow start, stop and cancel.
+- Allow playback.
+- Allow re-recording.
+- Allow the recording to become the active broadcast source.
+
+For uploaded audio:
+
+- Decode the file using Web Audio APIs.
+- Display filename and duration.
+- Display the waveform.
+- Allow playback and seeking.
+- Allow selection of an audio segment.
+- Allow the uploaded audio to become the active broadcast source.
+
+For generated signals:
+
+- Sine wave.
+- Square wave.
+- Triangle wave.
+- Multiple-tone signal.
+- Adjustable frequency.
+- Adjustable amplitude.
+
+Keep audio local to the browser by default.
+
+Do not require an external AI service or upload personal recordings to a server.
+
+Handle microphone permission denial gracefully.
+
+---
+
+## 7. Audio control room
+
+Create a separate interactive audio processing area connected to the studio.
+
+Include:
+
+- Mixing console.
+- Preamplifier.
+- Audio filter.
+- Gain controls.
+- Oscilloscope.
+- Spectrum analyzer.
+- Audio monitoring speakers.
+
+Animate the connection between the microphone and the audio processing equipment using subtle signal-flow indicators along the cables.
+
+Explain how acoustic pressure is converted into an electrical signal by a microphone and how digital audio samples represent that signal in the simulator.
+
+Allow students to inspect:
+
+- Original recorded audio.
+- Raw decoded audio samples.
+- Conditioned message signal.
+- Time-domain waveform.
+- Frequency spectrum.
+- Peak amplitude.
+- RMS amplitude.
+- Sample rate.
+- Duration.
+- Clipping.
+- Audio bandwidth.
+
+Allow adjustment of:
+
+- Input gain.
+- Low-pass filter cutoff.
+- High-pass filter cutoff.
+- Normalization.
+- Audio bandwidth.
+
+The output of this stage must become the actual message signal used by the modulator.
+
+Provide an Original Audio playback button and a Conditioned Audio playback button.
+
+---
+
+## 8. Transmitter equipment room
+
+Create a detailed 3D transmitter room containing:
+
+- Equipment racks.
+- Carrier oscillator.
+- Modulator.
+- Filters.
+- RF power amplifier.
+- Power meters.
+- Oscilloscopes.
+- Spectrum analyzers.
+- Transmission line connections.
+
+Students should be able to inspect individual pieces of equipment.
+
+The signal should visibly travel between devices.
+
+Each device should provide an educational explanation, a functional control interface and input/output analysis.
+
+### Carrier oscillator
+
+Allow students to adjust:
+
+- Carrier frequency.
+- Carrier amplitude where applicable.
+- Initial phase.
+
+Show:
+
+- Carrier waveform.
+- Carrier frequency.
+- Period.
+- Relevant equations.
+
+Clearly distinguish actual RF carrier frequency from any scaled carrier used for visualization.
+
+### Modulator
+
+Support:
+
+- Conventional AM.
+- DSB-SC.
+- SSB.
+- FM.
+- PM.
+
+Allow the student to choose a modulation scheme and adjust its relevant parameters.
+
+Show simultaneously:
+
+- Actual message signal.
+- Carrier representation.
+- Modulated signal.
+- Modulated signal spectrum.
+- Modulation parameters.
+- Occupied bandwidth or theoretical bandwidth estimate.
+- Relevant circuit or functional block diagram.
+- Mathematical equations.
+
+The modulated signal must be derived from the student's selected audio source.
+
+### Conventional AM
+
+Implement the equivalent of:
+
+s(t) = Ac[1 + μm(t)]cos(2πfct)
+
+Use a documented message normalization convention.
+
+Allow adjustment of modulation index.
+
+Demonstrate:
+
+- Under-modulation.
+- Full modulation.
+- Overmodulation.
+- Carrier and sideband components.
+- Envelope distortion.
+- Envelope detection versus coherent detection.
+
+### DSB-SC
+
+Implement the equivalent of:
+
+s(t) = Ac m(t)cos(2πfct)
+
+Demonstrate suppressed carrier behavior and coherent recovery.
+
+### SSB
+
+Implement upper and lower sideband generation using a suitable Hilbert-transform or filtering method.
+
+Demonstrate bandwidth reduction and coherent recovery.
+
+### FM
+
+Implement the equivalent of:
+
+s(t) = Ac cos[2πfct + 2πkf ∫m(τ)dτ]
+
+Allow adjustment of frequency deviation.
+
+Show instantaneous frequency and appropriate bandwidth estimates.
+
+### PM
+
+Implement the equivalent of:
+
+s(t) = Ac cos[2πfct + kpm(t)]
+
+Allow adjustment of phase sensitivity.
+
+Show instantaneous phase and explain its relationship to the message signal.
+
+### RF amplifier
+
+Allow adjustment of:
+
+- Transmission power.
+- Amplifier gain where appropriate.
+
+Show:
+
+- Input and output signal levels.
+- Power in watts.
+- Power in dBm.
+- Relevant gain calculations.
+
+Keep physical RF power calculations separate from normalized DSP sample amplitudes.
+
+---
+
+## 9. Actual end-to-end DSP architecture
+
+This is a mandatory requirement.
+
+The existing application must be upgraded so audio playback and waveform analysis are generated from a shared, scientifically meaningful signal-processing pipeline.
+
+Do not simulate reception merely by playing the original audio and adding unrelated noise or changing volume.
+
+Create a modular pipeline similar to:
+
+AudioSource
+→ AudioDecoder
+→ MessageConditioner
+→ Modulator
+→ TransmitSignal
+→ ChannelProcessor
+→ ReceiverFilter
+→ Demodulator
+→ AudioReconstruction
+→ AudioOutput.
+
+Use typed interfaces and reusable processing modules.
+
+Maintain a signal session containing:
+
+- Unique session identifier.
+- Original audio samples.
+- Original sample rate.
+- Processing sample rate.
+- Conditioned message samples.
+- Modulation configuration.
+- Transmitted complex baseband samples.
+- Channel configuration.
+- Received complex baseband samples.
+- Receiver filter output.
+- Demodulated samples.
+- Reconstructed audio samples.
+- Stage measurements.
+- Relevant metadata.
+- Reproducible noise seed.
+
+Every stage must be traceable to the same source audio.
+
+### Complex baseband processing
+
+Do not directly sample a 100 MHz carrier at an ordinary audio sample rate.
+
+Use mathematically equivalent complex baseband or appropriately sampled intermediate-frequency representations.
+
+For example:
+
+- Conventional AM: complex envelope proportional to 1 + μm(t).
+- DSB-SC: complex envelope proportional to m(t).
+- SSB: analytic message representation with the selected sideband.
+- FM: complex exponential with phase obtained by integrating the message.
+- PM: complex exponential with phase proportional to the message.
+
+Implement the corresponding receiver algorithms.
+
+Use anti-alias filtering and resampling where necessary.
+
+Select an adequate processing sample rate based on message bandwidth, modulation parameters and receiver filtering requirements.
+
+Clearly label:
+
+- Actual RF carrier frequency.
+- Complex baseband representation.
+- Processing sample rate.
+- Illustrative or scaled carrier waveform.
+
+Never present a visually scaled waveform as though it were the literal physical RF waveform.
+
+### Data consistency
+
+All graphs, audio playback, engineering instruments and stage measurements must use the relevant buffers from the same signal session.
+
+When a parameter changes, recompute the affected downstream stages.
+
+Do not unnecessarily recompute unaffected upstream stages.
+
+Use Web Workers or AudioWorklets where appropriate to maintain responsive interaction.
+
+For long audio recordings, use bounded buffers, chunked processing or other efficient techniques.
+
+---
+
+## 10. Transmitting antenna experience
+
+Create a detailed broadcast antenna installation.
+
+Include:
+
+- Lattice tower.
+- Antenna elements.
+- Support structures.
+- Transmission cables.
+- Equipment enclosure.
+- Safety fence.
+- Warning lights.
+- Maintenance platform where appropriate.
+
+The student should be able to follow the modulated signal from the transmitter equipment room through the transmission line to the antenna.
+
+Clicking the antenna must reveal:
+
+- Carrier frequency.
+- Wavelength.
+- Transmitter power.
+- Antenna gain.
+- Antenna height.
+- Radiation pattern.
+- Directionality.
+- Effective radiated power or EIRP.
+- Transmission status.
+
+Allow students to adjust meaningful antenna parameters.
+
+Visualize the radiation pattern using transparent, unobtrusive 3D geometry.
+
+Use animated wavefronts to represent electromagnetic propagation.
+
+Clearly explain that these are educational visualizations and do not represent the literal speed, size or appearance of electromagnetic waves.
+
+---
+
+## 11. Communication medium and propagation
+
+The communication medium must become an interactive educational stage rather than a decorative animation.
+
+Allow students to follow the signal from the transmitting antenna across Signal Valley toward a selected receiver.
+
+Provide a dedicated Channel Inspector.
+
+Include adjustable parameters for:
+
+- Receiver distance.
+- Transmission power.
+- Carrier frequency.
+- Additive white Gaussian noise.
+- Receiver noise figure.
+- Channel bandwidth.
+- Obstacle attenuation.
+- Interference.
+- Multipath where implemented.
+- Antenna gain.
+- Environmental temperature.
+
+### Propagation model
+
+Retain and improve the existing link-budget engine.
+
+Use:
+
+FSPL(dB) = 32.44 + 20log10(fMHz) + 20log10(dkm)
+
+Pr(dBm) = Pt(dBm) + Gt(dBi) + Gr(dBi) − FSPL(dB) − additional losses(dB)
+
+Calculate thermal noise consistently using:
+
+N = kTB
+
+Include receiver noise figure where appropriate.
+
+Distinguish:
+
+- Physical received power.
+- Noise power.
+- Signal-to-noise ratio.
+- Normalized digital sample amplitude.
+- Demodulated audio amplitude.
+
+Use consistent conversions between these quantities.
+
+Document the assumptions of the propagation model.
+
+For medium-frequency AM broadcasting, explicitly explain that free-space propagation is a simplified educational approximation and does not fully represent ground-wave propagation.
+
+Do not claim a full electromagnetic field simulation.
+
+### Actual channel processing
+
+Apply the channel model to the transmitted signal buffer.
+
+For a simplified complex baseband channel:
+
+r[n] = h[n]x[n] + w[n] + i[n]
+
+Where:
+
+- x[n] is the transmitted complex baseband signal.
+- h[n] represents channel attenuation and optional multipath.
+- w[n] is additive noise.
+- i[n] represents optional interference.
+
+Calibrate noise variance using the defined signal power, bandwidth and SNR convention.
+
+Do not use arbitrary noise levels unrelated to the displayed engineering measurements.
+
+Allow a reproducible noise seed.
+
+### Visual channel experience
+
+Provide:
+
+- Signal propagation wavefronts.
+- Optional coverage heatmap.
+- Distance measurement.
+- Line-of-sight visualization.
+- Obstacle highlighting.
+- Directional radiation patterns.
+- Optional reflected paths.
+- Receiver signal strength indicators.
+
+Avoid overwhelming the scene with large transparent objects.
+
+When the student follows the signal, pause at the communication channel stage and display:
+
+- Transmitted waveform.
+- Received noisy waveform.
+- Transmitted spectrum.
+- Received spectrum.
+- Path loss.
+- Received power.
+- Noise power.
+- SNR.
+- Propagation delay estimate.
+
+Allow the student to change channel conditions and immediately observe their effects.
+
+---
+
+## 12. Radio receiver experience
+
+Create a detailed interactive portable radio receiver.
+
+Also preserve and improve:
+
+- Home radios.
+- Car radios.
+- Rural receivers.
+
+The primary portable radio should be located in the community park, where animated people gather around it.
+
+The student must be able to:
+
+- Approach the radio.
+- Select it.
+- Pick it up or reposition it.
+- Rotate it for inspection.
+- Adjust its controls.
+- Turn it on or off.
+- Tune to a station.
+- Adjust volume.
+- Open its internal structure.
+- Listen to recovered audio.
+
+The radio should include recognizable physical controls:
+
+- Frequency tuning knob.
+- Volume knob.
+- Power button.
+- Frequency display.
+- AM/FM selector.
+- Speaker grille.
+- Telescopic antenna.
+- Reception indicator.
+
+These controls must modify actual simulation state.
+
+Do not make them decorative.
+
+---
+
+## 13. Receiver X-Ray mode
+
+When the student selects Open Receiver or X-Ray View, transition to a detailed cutaway or exploded 3D view.
+
+Show the receiver's functional components:
+
+1. Receiving antenna.
+2. RF front-end.
+3. Tuner.
+4. RF or equivalent channel-selection filter.
+5. Mixer and local oscillator where appropriate.
+6. Intermediate-frequency stage where applicable.
+7. Demodulator.
+8. Audio reconstruction filter.
+9. Audio amplifier.
+10. Speaker.
+
+Clearly distinguish an educational functional architecture from a specific commercial radio circuit.
+
+Animate the signal traveling through these components.
+
+Each component should be selectable.
+
+Clicking a component must display:
+
+- Component name.
+- Engineering purpose.
+- Input signal.
+- Output signal.
+- Relevant equation.
+- Adjustable parameters.
+- Explanation of what changed.
+
+Provide an exploded-view slider or equivalent control that separates the components for inspection.
+
+The actual receiver processing pipeline must correspond to the educational functional blocks.
+
+If a stage is represented through a mathematically equivalent baseband implementation, explain that clearly.
+
+---
+
+## 14. Receiver tuning and filtering
+
+Implement meaningful receiver tuning.
+
+Allow the student to adjust:
+
+- Tuned frequency.
+- Receiver bandwidth.
+- Filter response.
+- Receiver noise figure.
+- Demodulation method.
+- Local oscillator phase or frequency offset where educationally relevant.
+
+Represent frequency detuning through a mathematically meaningful frequency offset and receiver filtering model.
+
+Show:
+
+- Desired signal spectrum.
+- Receiver passband.
+- Frequency offset.
+- Filtered signal spectrum.
+- Rejected interference.
+- Tuning loss.
+
+Demonstrate that:
+
+- Correct tuning allows the desired signal to pass.
+- Incorrect tuning reduces reception or causes distortion.
+- Excessively narrow bandwidth can distort the message.
+- Excessively wide bandwidth can admit additional noise and interference.
+
+Do not implement tuning exclusively as a volume slider.
+
+---
+
+## 15. Actual demodulation
+
+The receiver must recover the original message from the received modulated signal.
+
+Implement appropriate demodulation algorithms.
+
+### AM envelope detector
+
+Recover the message from the received envelope using suitable DC removal, scaling and filtering.
+
+Demonstrate envelope distortion when overmodulation occurs.
+
+### AM coherent detector
+
+Recover the message using a suitable synchronized carrier or equivalent complex baseband operation.
+
+Allow comparison with envelope detection.
+
+### DSB-SC coherent detector
+
+Implement coherent message recovery.
+
+Demonstrate the effect of carrier phase or frequency mismatch.
+
+### SSB receiver
+
+Implement appropriate coherent recovery of the selected sideband.
+
+### FM discriminator
+
+Recover instantaneous frequency from the received phase evolution.
+
+Use a suitable phase-difference or equivalent discriminator method.
+
+### PM demodulator
+
+Recover the message from phase using an appropriate phase reference and unwrapping method.
+
+Handle ambiguity and noise appropriately.
+
+### Reconstruction
+
+Apply suitable audio filtering and resampling.
+
+The final audio must be generated from the demodulated signal buffer.
+
+Do not play the original audio as a substitute for recovered audio.
+
+If a modulation scheme is not yet correctly implemented, clearly mark it unavailable rather than providing fake results.
+
+---
+
+## 16. Final audio output and comparison
+
+At the receiver speaker, provide a dedicated audio comparison experience.
+
+Include:
+
+- Play original recording.
+- Play conditioned message.
+- Play recovered audio.
+- Pause.
+- Stop.
+- Seek.
+- Volume adjustment.
+- A/B comparison.
+- Download recovered audio as WAV where feasible.
+
+Show synchronized waveform comparisons:
+
+- Original message.
+- Received signal representation.
+- Demodulated message.
+- Reconstructed audio.
+- Error signal.
+
+Show frequency spectrum comparisons.
+
+Calculate appropriate metrics such as:
+
+- Input SNR.
+- Output SNR.
+- RMS error.
+- Normalized mean-square error.
+- Correlation.
+- Distortion measurements where meaningful.
+
+Align signals in time and account for processing delay before calculating reconstruction error.
+
+Do not report arbitrary audio quality percentages.
+
+Do not normalize away the effects that the experiment is intended to demonstrate.
+
+If playback loudness normalization is offered, make it optional and explain it.
+
+The student must be able to hear how noise, interference, modulation and receiver settings affect their own recorded voice.
+
+---
+
+## 17. Follow My Signal guided journey
+
+Implement a dedicated guided experience accessible from the main interface.
+
+The student starts by clicking:
+
+**Follow My Signal**
+
+Present a persistent progress indicator with the following stages:
+
+1. Record or upload.
+2. Audio conditioning.
+3. Carrier generation.
+4. Modulation.
+5. RF amplification.
+6. Transmission.
+7. Communication channel.
+8. Reception.
+9. Demodulation.
+10. Audio reconstruction.
+
+For every stage:
+
+- Smoothly move the camera to the relevant location.
+- Highlight the corresponding physical device.
+- Animate the signal entering the device.
+- Explain what the device does.
+- Display the actual input signal.
+- Display the actual output signal.
+- Show relevant equations.
+- Allow parameter changes.
+- Provide Next and Previous controls.
+- Allow replaying the stage.
+- Allow returning to free exploration.
+
+The student must be able to pause the guided experience and experiment with the equipment.
+
+When the signal leaves the station, transition from the interior view to the outdoor world.
+
+Follow an illustrative propagation path toward the selected receiver.
+
+Pause at the communication medium stage to demonstrate noise and attenuation.
+
+Continue to the receiving antenna and transition into the receiver's internal components.
+
+Finish at the speaker, where the student can play their recovered audio.
+
+Use camera animations to tell the story of the communication process.
+
+The guided experience should feel like an interactive educational documentary inside a simulation game.
+
+---
+
+## 18. Signal tracking and visual language
+
+Create a consistent visual language for signal states.
+
+Suggested colors:
+
+- Original audio and message signal: green.
+- Carrier: neutral gray or purple.
+- Modulated signal: blue.
+- Noise and interference: orange or red.
+- Received signal: cyan.
+- Recovered audio: teal.
+
+Do not rely exclusively on color. Include labels, symbols and accessible indicators.
+
+Use animated particles, pulses or flowing light along equipment cables to indicate signal direction.
+
+These animations should respond to the active signal session and broadcast state.
+
+When the student changes a parameter, highlight the downstream stages affected by that change.
+
+Provide a persistent signal chain navigator showing the current stage.
+
+Allow students to click any completed stage and return to its corresponding physical location.
+
+---
+
+## 19. Contextual engineering instruments
+
+Instead of relying exclusively on a large generic analysis drawer, place engineering instruments throughout the virtual environment.
+
+Include:
+
+- Oscilloscopes.
+- Spectrum analyzers.
+- Audio level meters.
+- RF power meters.
+- Signal generators.
+- Frequency counters.
+- Receiver tuning displays.
+
+These instruments should display actual calculated data.
+
+For example:
+
+- The studio oscilloscope displays the message signal.
+- The transmitter oscilloscope displays the modulated signal representation.
+- The spectrum analyzer displays carrier and sideband information.
+- The receiver instrument displays the filtered received signal.
+- The final audio analyzer compares original and recovered messages.
+
+Allow students to enlarge instrument displays.
+
+Include:
+
+- Zoom.
+- Pan.
+- Time scale adjustment.
+- Amplitude scale adjustment.
+- Frequency scale adjustment.
+- Cursor measurements.
+- Axis labels.
+- Units.
+- Legends.
+- Relevant mathematical explanations.
+
+Keep the existing engineering analyzer as an optional comprehensive analysis workspace.
+
+---
+
+## 20. Circuit-level educational views
+
+Provide relevant circuit diagrams and interactive component explanations.
+
+Include:
+
+- Microphone preamplifier.
+- Oscillator.
+- AM modulator.
+- Balanced modulator.
+- Product detector.
+- Diode envelope detector.
+- Mixer.
+- Low-pass filter.
+- Band-pass filter.
+- FM discriminator.
+- Phase-locked loop.
+- Audio amplifier.
+
+When the student inspects a circuit:
+
+- Highlight the signal input.
+- Highlight its output.
+- Explain component roles.
+- Display relevant equations.
+- Connect the circuit to the system-level signal chain.
+
+Where practical, implement analytical circuit behavior for adjustable parameters such as RC filter cutoff.
+
+Clearly distinguish circuit illustrations, analytical circuit models and actual circuit-level numerical simulation.
+
+Do not claim to provide a full SPICE simulator.
+
+Prioritize relevant communication-system circuits rather than unrestricted circuit construction.
+
+---
+
+## 21. User interface redesign
+
+The world must remain the primary interface.
+
+Design a premium, clean, game-inspired interface.
+
+### Main navigation
+
+Include:
+
+- Explore World.
+- Follow My Signal.
+- Experiments.
+- Engineering Lab.
+- Learning Guide.
+- Settings.
+
+Make Follow My Signal the primary action.
+
+### Contextual interaction
+
+When the student approaches or selects an object, show a concise interaction prompt.
+
+Examples:
+
+- Enter Radio Station.
+- Record Voice.
+- Inspect Microphone.
+- Configure Modulator.
+- Start Broadcast.
+- Follow Signal.
+- Inspect Antenna.
+- Tune Receiver.
+- Open Receiver.
+- Play Recovered Audio.
+
+Avoid displaying every possible control simultaneously.
+
+### Signal journey navigator
+
+Provide a compact persistent representation of the complete communication chain.
+
+Highlight the current stage.
+
+Allow navigation between stages.
+
+### Contextual inspector
+
+Show information and controls relevant only to the selected device.
+
+### Engineering drawer
+
+Provide an expandable analysis drawer containing detailed graphs, equations and measurements.
+
+### Audio controls
+
+Provide a compact persistent audio player when a signal session is active.
+
+Allow switching between original and recovered audio.
+
+### Minimap
+
+Show:
+
+- Current camera location.
+- Radio station.
+- Selected transmitter.
+- Selected receiver.
+- Important districts.
+- Active communication path.
+
+### Visual style
+
+Use:
+
+- Modern typography.
+- Consistent spacing.
+- Rounded but restrained interface elements.
+- Clear iconography.
+- Accessible contrast.
+- Smooth transitions.
+- Compact controls.
+- Professional educational presentation.
+
+Avoid making the application look like a generic analytics dashboard.
+
+---
+
+## 22. Guided educational experiments
+
+Preserve the existing experiment system and integrate it with the new signal journey.
+
+Include the following flagship experiments.
+
+### Experiment 1 — Transmit your own voice
+
+Record a voice message, modulate it, broadcast it, receive it and listen to the recovered result.
+
+### Experiment 2 — AM modulation index
+
+Compare under-modulation, full modulation and overmodulation.
+
+Listen to the recovered audio using envelope detection and coherent detection.
+
+### Experiment 3 — FM frequency deviation
+
+Change frequency deviation and observe the spectrum, instantaneous frequency and recovered audio.
+
+### Experiment 4 — AM versus FM under noise
+
+Transmit the same audio using AM and FM.
+
+Compare results under clearly defined and comparable channel conditions.
+
+### Experiment 5 — Distance and received power
+
+Move a receiver around Signal Valley.
+
+Observe path loss, received power and reception changes.
+
+### Experiment 6 — Receiver tuning
+
+Tune the receiver correctly and incorrectly.
+
+Observe the effect of detuning and filtering.
+
+### Experiment 7 — Receiver bandwidth
+
+Adjust receiver bandwidth and compare noise rejection against signal distortion.
+
+### Experiment 8 — Obstacles and terrain
+
+Move a receiver behind terrain or buildings.
+
+Observe the effects of the documented propagation model.
+
+### Experiment 9 — Interference
+
+Introduce a nearby interfering signal and investigate receiver selectivity.
+
+### Experiment 10 — End-to-end signal analysis
+
+Inspect every stage and explain how the original information is reconstructed.
+
+Each experiment must include:
+
+- Learning objectives.
+- Background theory.
+- Guided instructions.
+- Interactive equipment.
+- Expected observations.
+- Actual calculated measurements.
+- Questions.
+- Conclusion.
+- Completion tracking.
+
+Preserve existing Fourier, sampling, PCM and digital modulation experiments.
+
+Integrate them with the same architectural principles without sacrificing the quality of the flagship radio experience.
+
+---
+
+## 23. Existing repository improvements
+
+Inspect the current project before making changes.
+
+Pay particular attention to:
+
+- src/engine/channel.ts
+- src/engine/signals.ts
+- src/engine/digital.ts
+- src/engine/terrain.ts
+- src/audio/CommAudioEngine.ts
+- src/store/useCommStore.ts
+- src/scene/SignalValleyCanvas.tsx
+- src/scene/models.ts
+- src/engine/experiments.ts
+- src/engine/__tests__/mathEngine.test.ts
+
+Preserve verified functionality.
+
+Refactor where necessary to support the shared end-to-end signal session.
+
+Address the following issues identified during the initial source review:
+
+### Audio processing
+
+Replace audio effects that merely approximate reception with a shared modulation, channel and demodulation DSP pipeline.
+
+### Digital modulation
+
+Review symbol energy normalization, noise variance and Eb/N0 definitions for each modulation scheme.
+
+Pay particular attention to on-off ASK and orthogonal FSK.
+
+Ensure measured BER is consistent with the assumptions of the theoretical BER formula.
+
+Preserve the valid Gray-coded 16-QAM approximation while labeling its limitations.
+
+### Propagation
+
+Document the assumptions and limitations of Friis free-space propagation, particularly for medium-frequency AM.
+
+Verify consistent world-coordinate conversion and antenna-height handling.
+
+Distinguish heuristic terrain attenuation from physically derived diffraction calculations.
+
+### Testing
+
+Expand the existing nine mathematical test groups.
+
+Do not claim that the entire application is scientifically verified merely because the existing tests pass.
+
+### Visual implementation
+
+Improve procedural models, character animation, building interiors, environmental detail and camera composition.
+
+Retain efficient instancing and rendering techniques where appropriate.
+
+---
+
+## 24. Scientific verification and automated testing
+
+Create comprehensive automated tests for the new signal pipeline.
+
+### Audio round-trip tests
+
+Generate known input signals and process them through modulation and demodulation.
+
+Verify:
+
+- AM recovery without noise.
+- DSB-SC coherent recovery.
+- SSB recovery.
+- FM recovery.
+- PM recovery.
+- Correct signal duration.
+- Correct sample-rate handling.
+- Correct amplitude scaling.
+- Correct processing-delay compensation.
+
+Use defined numerical error tolerances.
+
+### Modulation tests
+
+Verify:
+
+- AM modulation depth.
+- AM overmodulation.
+- AM sideband frequencies.
+- DSB-SC carrier suppression.
+- SSB sideband suppression.
+- FM frequency deviation.
+- PM phase deviation.
+- Expected bandwidth relationships.
+
+### Channel tests
+
+Verify:
+
+- Doubling distance increases free-space path loss by approximately 6.02 dB.
+- Doubling transmission power increases power by approximately 3.01 dB.
+- Thermal noise calculations.
+- Receiver noise figure.
+- Correct conversion between watts and dBm.
+- Noise variance calibration.
+- Reproducible noise generation.
+- Appropriate attenuation behavior.
+- Receiver tuning and filtering.
+
+### End-to-end tests
+
+Verify that:
+
+- Changing the original audio changes downstream signal buffers.
+- Changing modulation changes the transmitted signal.
+- Changing noise changes the received signal.
+- Changing receiver tuning changes the filtered signal.
+- Changing demodulation settings changes the recovered audio.
+- The final playback buffer is the reconstructed audio buffer, not the original input.
+- Graphs correspond to the actual processing buffers.
+
+### Digital modulation tests
+
+Verify:
+
+- Constellation mapping.
+- Symbol energy normalization.
+- Noise scaling.
+- Reference theoretical BER values.
+- Monte Carlo BER convergence within appropriate statistical tolerances.
+
+Do not require random measured BER to be strictly monotonic in every small sample.
+
+### UI tests
+
+Verify:
+
+- Entering and exiting the studio.
+- Audio upload.
+- Microphone permission handling.
+- Recording controls.
+- Broadcast controls.
+- Guided stage navigation.
+- Receiver selection.
+- Receiver tuning.
+- Audio comparison.
+- Parameter updates.
+- Experiment completion.
+
+Run the tests and report actual results.
+
+Do not fabricate passing test results.
+
+---
+
+## 25. Performance and technical requirements
+
+Maintain compatibility with the existing React, TypeScript and Three.js architecture.
+
+Do not migrate to another rendering framework unnecessarily.
+
+Use:
+
+- Efficient geometry reuse.
+- Instanced meshes.
+- Optimized procedural assets.
+- Lazy-loaded interiors.
+- Efficient animation loops.
+- Adaptive graphics quality.
+- Web Workers for expensive signal processing.
+- AudioWorklets where appropriate.
+- Resource disposal.
+- Bounded memory usage.
+- Efficient state subscriptions.
+- Cached processing stages.
+
+Support low, medium and high graphics settings.
+
+Maintain responsiveness on ordinary university student laptops.
+
+Provide graceful fallback behavior for unsupported WebGL or audio features.
+
+Avoid fragile remote assets.
+
+Use original procedural models or appropriately licensed local assets.
+
+Do not expose API keys or secrets.
+
+The application should remain functional without a paid external API.
+
+---
+
+## 26. Implementation priorities
+
+Implement this as one coherent upgrade to the existing application.
+
+The flagship experience must be completed before expanding secondary features.
+
+The required priority is:
+
+1. Shared audio and DSP signal pipeline.
+2. Voice recording and audio upload.
+3. Enterable broadcasting studio.
+4. Interactive transmitter equipment.
+5. Actual modulation and signal inspection.
+6. Antenna broadcasting experience.
+7. Actual channel processing.
+8. Interactive receiver and receiver internals.
+9. Actual demodulation and recovered audio.
+10. Follow My Signal guided camera journey.
+11. Visual polish and character animation.
+12. Educational experiments and verification.
+13. Integration of secondary communication districts.
+
+Do not stop after producing a plan.
+
+Implement the actual application.
+
+Do not repeatedly redesign or replace functioning components.
+
+Do not introduce unfinished features that pretend to be functional.
+
+---
+
+## 27. Mandatory acceptance scenario
+
+The implementation is successful only when the following complete scenario works.
+
+A student opens CommWorld.
+
+They see a beautiful, animated miniature town with people, houses, roads, parks, grass, trees and communication infrastructure.
+
+They click the radio station.
+
+The camera approaches the building.
+
+They enter the broadcasting studio.
+
+An animated presenter is visible near a microphone.
+
+The student clicks the microphone and records themselves saying:
+
+"Hello, this is Signal Valley Radio. Welcome to CommWorld."
+
+They stop recording and listen to the original voice.
+
+They inspect its waveform and frequency spectrum.
+
+They move to the audio control room and adjust the message signal.
+
+They enter the transmitter room.
+
+They select AM modulation.
+
+They adjust the modulation index.
+
+They inspect the message, carrier and modulated signal.
+
+They start broadcasting.
+
+The ON AIR sign illuminates.
+
+The signal travels through the transmitter equipment toward the antenna.
+
+The camera follows the signal outside.
+
+The antenna broadcasts illustrative electromagnetic wavefronts across the town.
+
+The student follows the signal through the communication medium.
+
+They increase the noise level.
+
+They inspect the difference between the transmitted and received signal.
+
+They move to the community park.
+
+Animated people are gathered around a portable radio.
+
+The student selects the radio and tunes it to the broadcasting frequency.
+
+They open the radio's internal components.
+
+They follow the received signal through filtering and demodulation.
+
+They inspect the recovered waveform.
+
+They press Play Recovered Audio.
+
+They hear their own recorded voice, affected by the actual configured modulation, channel and receiver processing.
+
+They reduce the noise and hear the improvement.
+
+They introduce AM overmodulation and hear the resulting envelope distortion.
+
+They switch to coherent detection and compare the recovered result.
+
+They compare the original and reconstructed audio using actual measurements.
+
+Every part of this experience must be connected to the same signal session.
+
+---
+
+## 28. Final delivery requirements
+
+Deliver:
+
+- A functional upgraded CommWorld application.
+- A polished animated 3D world.
+- Enterable radio station interiors.
+- Interactive broadcasting equipment.
+- Voice recording and audio upload.
+- A shared end-to-end signal-processing pipeline.
+- Scientifically meaningful modulation and demodulation.
+- Interactive channel impairments.
+- Detailed radio receiver internals.
+- Actual recovered audio playback.
+- Follow My Signal guided experience.
+- Contextual engineering instruments.
+- Educational experiments.
+- Expanded automated tests.
+- Documentation of mathematical assumptions.
+- Documentation of known limitations.
+
+After implementation, provide a concise report containing:
+
+- What was implemented.
+- Which existing components were preserved.
+- Which components were refactored.
+- Actual test results.
+- Known limitations.
+- Any incomplete functionality.
+
+Do not describe features as complete unless they are actually implemented.
+
+The final application should make students feel that they are inside a living communication system.
+
+They should not merely observe a mathematical demonstration.
+
+They should become the broadcaster, the communication engineer and the receiver operator.
+
+The defining principle of CommWorld is:
+
+**Record it. Modulate it. Broadcast it. Follow it. Receive it. Recover it. Understand it.**
+
+Build the upgraded application now.

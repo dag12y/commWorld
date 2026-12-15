@@ -15,6 +15,7 @@ import {
   createOrbitingSatellite,
   createPortableRadioProp,
   createRadioStationFacility,
+  createReceiverXrayRig,
   createSatelliteGroundStation,
   createSignalValleyTerrain,
   createToyCharacter,
@@ -124,7 +125,7 @@ export const SignalValleyCanvas: React.FC = () => {
     controls.target.set(...overview.target);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
-    controls.minDistance = 8;
+    controls.minDistance = 3;
     controls.maxDistance = 135;
     controls.maxPolarAngle = Math.PI * 0.475;
 
@@ -232,19 +233,20 @@ export const SignalValleyCanvas: React.FC = () => {
       hasRooftopAntenna: true,
       mats,
     });
-    house1.position.set(-4, groundHeightAt(-4, -20), -20);
-    scene.add(house1);
+    house1.group.position.set(-4, groundHeightAt(-4, -20), -20);
+    scene.add(house1.group);
 
     const house2 = createNeighborhoodHouse({
       wallColor: 0xdbeafe,
       roofMat: mats.roofBlueMat,
       hasRooftopAntenna: true,
+      hasInterior: true,
       mats,
     });
-    house2.position.set(10, groundHeightAt(10, -22), -22);
-    tagInteractiveObject(house2, 'rx-home', 'Maple Street Home Receiver (RX)', 'rx');
-    scene.add(house2);
-    interactives.push(house2);
+    house2.group.position.set(10, groundHeightAt(10, -22), -22);
+    tagInteractiveObject(house2.group, 'rx-home', 'Maple Street Home Receiver (RX)', 'rx');
+    scene.add(house2.group);
+    interactives.push(house2.group);
 
     const house3 = createNeighborhoodHouse({
       wallColor: 0xdcfce7,
@@ -252,9 +254,9 @@ export const SignalValleyCanvas: React.FC = () => {
       hasRooftopAntenna: true,
       mats,
     });
-    house3.position.set(22, groundHeightAt(22, -14), -14);
-    house3.rotation.y = -0.35;
-    scene.add(house3);
+    house3.group.position.set(22, groundHeightAt(22, -14), -14);
+    house3.group.rotation.y = -0.35;
+    scene.add(house3.group);
 
     // Moving Car with Car Radio
     const car = createMiniCar(0xef4444, mats);
@@ -301,17 +303,17 @@ export const SignalValleyCanvas: React.FC = () => {
       hasRooftopAntenna: true,
       mats,
     });
-    ruralCabin.scale.setScalar(0.85);
-    ruralCabin.position.set(43, groundHeightAt(43, -10), -10);
-    ruralCabin.rotation.y = -0.7;
+    ruralCabin.group.scale.setScalar(0.85);
+    ruralCabin.group.position.set(43, groundHeightAt(43, -10), -10);
+    ruralCabin.group.rotation.y = -0.7;
     tagInteractiveObject(
-      ruralCabin,
+      ruralCabin.group,
       'rx-mountain',
       'Mountain Cabin Remote Receiver (RX)',
       'rx'
     );
-    scene.add(ruralCabin);
-    interactives.push(ruralCabin);
+    scene.add(ruralCabin.group);
+    interactives.push(ruralCabin.group);
 
     // E. Digital Communication District (-34, 28) & Mobile Phone User (-24, 24)
     const cellTower = createCellularTower(mats);
@@ -433,9 +435,11 @@ export const SignalValleyCanvas: React.FC = () => {
       holding?: 'radio' | 'phone' | 'none';
       hat?: number;
     }> = [
-      { shirt: 0xef4444, pants: 0x1e3a8a, mode: 'walk_circle', cx: -4, cz: 20, r: 4.3, spd: 0.48, phase: 0, hat: 0xf59e0b },
-      { shirt: 0x10b981, pants: 0x334155, mode: 'walk_circle', cx: -4, cz: 20, r: 4.8, spd: -0.42, phase: 2.2 },
-      { shirt: 0xf59e0b, pants: 0x1e293b, mode: 'listen_radio', cx: -2.6, cz: 20.8, r: 0, spd: 0, phase: 0.5, holding: 'radio' },
+      { shirt: 0xef4444, pants: 0x1e3a8a, mode: 'walk_circle', cx: -4, cz: 20, r: 4.6, spd: 0.48, phase: 0, hat: 0xf59e0b },
+      { shirt: 0x10b981, pants: 0x334155, mode: 'walk_circle', cx: -4, cz: 20, r: 5.1, spd: -0.42, phase: 2.2 },
+      { shirt: 0xf59e0b, pants: 0x1e293b, mode: 'listen_radio', cx: -2.4, cz: 21.0, r: 0, spd: 0, phase: 0.5, holding: 'radio' },
+      { shirt: 0x3b82f6, pants: 0x1e293b, mode: 'listen_radio', cx: -5.6, cz: 21.2, r: 0, spd: 0, phase: 1.7, hat: 0xef4444 },
+      { shirt: 0xa855f7, pants: 0x334155, mode: 'listen_radio', cx: -4.2, cz: 18.2, r: 0, spd: 0, phase: 2.8 },
       { shirt: 0xec4899, pants: 0x312e81, mode: 'idle_talk', cx: 3.5, cz: -16.5, r: 0, spd: 0, phase: 1.1 },
       { shirt: 0x06b6d4, pants: 0x1e293b, mode: 'idle_talk', cx: 4.8, cz: -16.2, r: 0, spd: 0, phase: 3.8 },
       { shirt: 0x6366f1, pants: 0x334155, mode: 'walk_circle', cx: -28, cz: 25, r: 5.5, spd: 0.36, phase: 1.5, holding: 'phone' },
@@ -628,6 +632,23 @@ export const SignalValleyCanvas: React.FC = () => {
     obstructionMarker.visible = false;
     scene.add(obstructionMarker);
 
+    // Outdoor Signal Flow Packets traveling from active TX to active RX
+    const outdoorPackets: Array<{ mesh: THREE.Mesh; phase: number }> = [];
+    const outPacketGeo = new THREE.SphereGeometry(0.28, 10, 10);
+    for (let i = 0; i < 8; i++) {
+      const pm = new THREE.Mesh(
+        outPacketGeo,
+        new THREE.MeshBasicMaterial({ color: 0x06b6d4 })
+      );
+      scene.add(pm);
+      outdoorPackets.push({ mesh: pm, phase: i / 8 });
+    }
+
+    // 10-Stage Interactive Receiver X-Ray Exploded Architecture Rig
+    const rxXrayRig = createReceiverXrayRig(mats);
+    scene.add(rxXrayRig.group);
+    interactives.push(rxXrayRig.group);
+
     // Distance Measurement Line & Markers
     const measureLineGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(),
@@ -803,7 +824,7 @@ export const SignalValleyCanvas: React.FC = () => {
     canvasEl.addEventListener('pointermove', onPointerMove);
     canvasEl.addEventListener('pointerup', onPointerUp);
 
-    // 10. Resize handler
+    // 10. Resize handler + ResizeObserver
     const onResize = () => {
       if (!container) return;
       const w = container.clientWidth || window.innerWidth;
@@ -813,10 +834,13 @@ export const SignalValleyCanvas: React.FC = () => {
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    const resizeObs = new ResizeObserver(onResize);
+    resizeObs.observe(container);
 
     // Track last heatmap signature so we only recompute when Tx/env changes
     let lastHeatmapSig = '';
     let carProgress = 0.25;
+    let lastCarStoreSync = 0;
     let lastTheme: string = initialTheme;
     let lastQuality: string = useCommStore.getState().graphicsQuality;
 
@@ -905,21 +929,54 @@ export const SignalValleyCanvas: React.FC = () => {
       }
       controls.update();
 
-      // X-Ray cutaway toggle for buildings
+      // X-Ray & Enterable Room Cutaway Toggles
       const isXray = state.simMode === 'xray';
-      radioFacility.cutawayWalls.visible = !isXray;
+      const inStationRoom =
+        state.activeRoom === 'studio_reception' ||
+        state.activeRoom === 'studio_booth' ||
+        state.activeRoom === 'control_room' ||
+        state.activeRoom === 'tx_room';
+      radioFacility.cutawayWalls.visible = !isXray && !inStationRoom;
+      house2.cutawayShell.visible = !isXray && state.activeRoom !== 'living_room';
       engLab.cutawayWalls.visible = !isXray;
 
-      // Animate Radio Presenter in studio
+      // Animate Radio Presenter, Audio Engineer, ON AIR sign, VU Bars, and Interior Cable Pulses
       const radioTx = state.transmitters.find((t) => t.id === 'tx-radio');
-      if (radioTx?.enabled) {
+      const stationActive = Boolean(radioTx?.enabled);
+      radioFacility.onAirSignMat.emissiveIntensity = stationActive
+        ? state.micRecordingActive
+          ? 1.5 + 1.0 * Math.sin(elapsed * 8)
+          : 1.45
+        : 0.08;
+
+      if (stationActive || state.micRecordingActive) {
         radioFacility.presenter.headGroup.rotation.y = Math.sin(elapsed * 2.2) * 0.22;
         radioFacility.presenter.leftArm.rotation.x = -0.35 + Math.sin(elapsed * 4.5) * 0.25;
         radioFacility.presenter.rightArm.rotation.x = -0.45 + Math.cos(elapsed * 3.8) * 0.22;
+        radioFacility.engineer.headGroup.rotation.y = Math.cos(elapsed * 1.6) * 0.18;
+        radioFacility.engineer.rightArm.rotation.x = -0.5 + Math.sin(elapsed * 3.2) * 0.15;
         (radioFacility.beaconMesh.material as THREE.MeshStandardMaterial).emissiveIntensity =
           0.6 + 1.2 * Math.max(0, Math.sin(elapsed * 4));
       } else {
         (radioFacility.beaconMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.05;
+      }
+
+      // Studio VU meter animation
+      const activeBars = stationActive
+        ? Math.floor(2 + 4 * Math.abs(Math.sin(elapsed * 5.2)))
+        : 0;
+      radioFacility.vuBars.forEach((bar, bIdx) => {
+        (bar.material as THREE.MeshStandardMaterial).emissiveIntensity =
+          bIdx < activeBars ? 1.1 : 0.1;
+      });
+
+      // Flowing interior coax cable pulses (studio mic -> mixer -> tx rack -> tower)
+      for (const cp of radioFacility.cablePulses) {
+        cp.mesh.visible = stationActive && state.signalViz.visible;
+        if (cp.mesh.visible) {
+          const u = (elapsed * 0.28 * state.signalViz.speed + cp.tOffset) % 1;
+          radioFacility.cablePath.getPointAt(u, cp.mesh.position);
+        }
       }
 
       // Animate Moving Car along road & sync its receiver coordinates with the store
@@ -932,12 +989,16 @@ export const SignalValleyCanvas: React.FC = () => {
       for (const w of car.wheels) {
         w.rotation.x += dt * 4.2;
       }
-      // Keep car receiver position updated in store (only update position reference quietly)
+      // Keep car receiver position updated in store
       const carRx = state.receivers.find((r) => r.id === 'rx-car');
       if (carRx) {
         carRx.position.x = carPt.x;
         carRx.position.y = carY;
         carRx.position.z = carPt.z;
+        if (state.selectedRxId === 'rx-car' && elapsed - lastCarStoreSync > 0.25) {
+          lastCarStoreSync = elapsed;
+          state.moveReceiverPosition('rx-car', { x: carPt.x, y: carY, z: carPt.z });
+        }
       }
 
       // Sync movable receiver props to store positions
@@ -1134,6 +1195,45 @@ export const SignalValleyCanvas: React.FC = () => {
         }
       }
 
+      // Outdoor signal packets traveling from active TX to active RX
+      const packetsVisible = viz.visible && activeTx.enabled;
+      const packetColorHex =
+        activeLink.status === 'clear'
+          ? 0x06b6d4
+          : activeLink.status === 'noisy'
+            ? 0xf59e0b
+            : 0xef4444;
+      for (const op of outdoorPackets) {
+        op.mesh.visible = packetsVisible;
+        if (packetsVisible) {
+          const u = (elapsed * 0.35 * viz.speed + op.phase) % 1;
+          _v1.set(
+            activeTx.position.x,
+            activeTx.position.y + activeTx.antennaHeightM * 0.36,
+            activeTx.position.z
+          );
+          _v2.set(
+            activeRx.position.x,
+            activeRx.position.y + activeRx.antennaHeightM * 0.4 + 0.6,
+            activeRx.position.z
+          );
+          op.mesh.position.lerpVectors(_v1, _v2, u);
+          op.mesh.position.y += Math.sin(u * Math.PI) * 3.2;
+          (op.mesh.material as THREE.MeshBasicMaterial).color.setHex(packetColorHex);
+        }
+      }
+
+      // 3D Receiver X-Ray Exploded View positioning above selected receiver
+      rxXrayRig.group.visible = state.rxXrayOpen;
+      if (state.rxXrayOpen) {
+        rxXrayRig.group.position.set(
+          activeRx.position.x,
+          groundHeightAt(activeRx.position.x, activeRx.position.z) + 0.4,
+          activeRx.position.z
+        );
+        rxXrayRig.updateLayout(state.rxExplodedFactor, state.selectedRxBlockId, elapsed);
+      }
+
       // Distance Measurement Ruler
       const [mpA, mpB] = state.measurePoints;
       measurePinA.visible = Boolean(mpA);
@@ -1193,6 +1293,7 @@ export const SignalValleyCanvas: React.FC = () => {
       canvasEl.removeEventListener('pointerup', onPointerUp);
       canvasEl.removeEventListener('webglcontextlost', onContextLost);
       window.removeEventListener('resize', onResize);
+      resizeObs.disconnect();
 
       controls.dispose();
       mats.dispose();
@@ -1200,6 +1301,8 @@ export const SignalValleyCanvas: React.FC = () => {
       heatmapTex.dispose();
       waveShellGeo.dispose();
       waveRings.forEach((w) => w.mat.dispose());
+      outPacketGeo.dispose();
+      outdoorPackets.forEach((p) => (p.mesh.material as THREE.Material).dispose());
       renderer.dispose();
       if (canvasEl.parentNode === container) {
         container.removeChild(canvasEl);

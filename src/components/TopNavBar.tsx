@@ -1,32 +1,27 @@
 import React from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
-import { commAudioEngine } from '../audio/CommAudioEngine';
+import { Compass } from 'lucide-react';
 import { TopSection, useCommStore } from '../store/useCommStore';
 
 export const TopNavBar: React.FC = () => {
   const activeSection = useCommStore((s) => s.activeSection);
   const setActiveSection = useCommStore((s) => s.setActiveSection);
-  const audioPlaying = useCommStore((s) => s.audioPlaying);
-  const setAudioPlaying = useCommStore((s) => s.setAudioPlaying);
-  const transmitters = useCommStore((s) => s.transmitters);
-  const selectedTxId = useCommStore((s) => s.selectedTxId);
+  const followSignalActive = useCommStore((s) => s.followSignalActive);
+  const startFollowSignal = useCommStore((s) => s.startFollowSignal);
+  const stopFollowSignal = useCommStore((s) => s.stopFollowSignal);
 
   const navItems: Array<{ id: TopSection; label: string }> = [
-    { id: 'world', label: 'Explore' },
+    { id: 'world', label: 'Explore World' },
     { id: 'experiments', label: 'Experiments' },
     { id: 'lab', label: 'Engineering Lab' },
     { id: 'guide', label: 'Learning Guide' },
     { id: 'settings', label: 'Settings' },
   ];
 
-  const handleToggleAudio = () => {
-    const tx = transmitters.find((t) => t.id === selectedTxId) ?? transmitters[0];
-    if (audioPlaying) {
-      commAudioEngine.stop();
-      setAudioPlaying(false);
+  const handleFollowClick = () => {
+    if (followSignalActive) {
+      stopFollowSignal();
     } else {
-      commAudioEngine.start(tx);
-      setAudioPlaying(true);
+      startFollowSignal();
     }
   };
 
@@ -60,18 +55,18 @@ export const TopNavBar: React.FC = () => {
         })}
       </nav>
 
-      {/* Zone 3: 1 primary action */}
+      {/* Zone 3: Follow My Signal primary action */}
       <div className="flex items-center shrink-0">
         <button
-          onClick={handleToggleAudio}
+          onClick={handleFollowClick}
           className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            audioPlaying
+            followSignalActive
               ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
               : 'bg-sky-600 hover:bg-sky-700 text-white'
           }`}
         >
-          {audioPlaying ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-          <span>{audioPlaying ? 'Audio On' : 'Play Audio'}</span>
+          <Compass className="w-3.5 h-3.5" />
+          <span>{followSignalActive ? 'Following Signal' : 'Follow My Signal'}</span>
         </button>
       </div>
     </header>

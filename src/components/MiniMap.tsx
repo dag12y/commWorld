@@ -13,12 +13,18 @@ const DISTRICT_MARKERS: Array<{ id: DistrictId; label: string; x: number; z: num
 ];
 
 export const MiniMap: React.FC = () => {
+  const transmitters = useCommStore((s) => s.transmitters);
   const receivers = useCommStore((s) => s.receivers);
+  const selectedTxId = useCommStore((s) => s.selectedTxId);
   const selectedRxId = useCommStore((s) => s.selectedRxId);
   const focusDistrict = useCommStore((s) => s.focusDistrict);
   const selectObject = useCommStore((s) => s.selectObject);
 
-  const toPct = (v: number) => `${((v + 65) / 130) * 100}%`;
+  const tx = transmitters.find((t) => t.id === selectedTxId) ?? transmitters[0];
+  const rx = receivers.find((r) => r.id === selectedRxId) ?? receivers[0];
+
+  const toNorm = (v: number) => ((v + 65) / 130) * 100;
+  const toPct = (v: number) => `${toNorm(v)}%`;
 
   return (
     <div className="pointer-events-auto w-44 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-sm p-2.5">
@@ -31,6 +37,20 @@ export const MiniMap: React.FC = () => {
         </span>
       </div>
       <div className="relative w-full h-32 rounded-lg bg-emerald-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 overflow-hidden">
+        {/* Active communication path SVG */}
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <line
+            x1={toNorm(tx.position.x)}
+            y1={toNorm(tx.position.z)}
+            x2={toNorm(rx.position.x)}
+            y2={toNorm(rx.position.z)}
+            stroke="#0284c7"
+            strokeWidth="1.4"
+            strokeDasharray="3 2"
+            opacity="0.8"
+          />
+        </svg>
+
         {DISTRICT_MARKERS.map((d) => (
           <button
             key={d.id}
@@ -49,14 +69,14 @@ export const MiniMap: React.FC = () => {
           </button>
         ))}
 
-        {receivers.map((rx) => {
-          const isSel = rx.id === selectedRxId;
+        {receivers.map((r) => {
+          const isSel = r.id === selectedRxId;
           return (
             <button
-              key={rx.id}
-              title={rx.name}
-              onClick={() => selectObject(rx.id)}
-              style={{ left: toPct(rx.position.x), top: toPct(rx.position.z) }}
+              key={r.id}
+              title={r.name}
+              onClick={() => selectObject(r.id)}
+              style={{ left: toPct(r.position.x), top: toPct(r.position.z) }}
               className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full cursor-pointer ${
                 isSel
                   ? 'w-3 h-3 bg-sky-500 ring-2 ring-sky-300'

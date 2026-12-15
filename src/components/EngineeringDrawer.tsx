@@ -1,30 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, EyeOff } from 'lucide-react';
+import { ChevronDown, ChevronUp, EyeOff, Maximize2 } from 'lucide-react';
 import { CIRCUIT_SCHEMATICS } from '../engine/circuits';
 import { simulateDigitalChain } from '../engine/digital';
 import { computeSpectrum } from '../engine/fft';
 import { simulateSamplingAndPulse } from '../engine/sampling';
 import { DigitalModulationScheme } from '../engine/types';
 import {
+  FOLLOW_SIGNAL_STAGES,
   selectActiveSimulationSnapshot,
   useCommStore,
 } from '../store/useCommStore';
 import { ConstellationCanvas } from './charts/ConstellationCanvas';
 import { SpectrumCanvas } from './charts/SpectrumCanvas';
 import { WaveformCanvas } from './charts/WaveformCanvas';
-
-const SIGNAL_CHAIN_STAGES = [
-  'Audio Source',
-  'Message m(t)',
-  'Modulator',
-  'Power Amp',
-  'TX Antenna',
-  'RF Channel',
-  'RX Antenna',
-  'BPF Receiver',
-  'Demodulator',
-  'Speaker',
-];
 
 export const EngineeringDrawer: React.FC = () => {
   const state = useCommStore();
@@ -41,12 +29,14 @@ export const EngineeringDrawer: React.FC = () => {
     updateTransmitter,
     zenMode,
     setZenMode,
+    followStageIndex,
+    setFollowStage,
+    setInstrumentZoomType,
   } = state;
 
-  const { tx, rx, link, waveforms } = selectActiveSimulationSnapshot(state);
+  const { tx, rx, link, session, waveforms } = selectActiveSimulationSnapshot(state);
   const dark = theme === 'dark';
 
-  const [selectedStage, setSelectedStage] = useState<string>('Modulator');
   const [selectedCircuitId, setSelectedCircuitId] = useState<string>(CIRCUIT_SCHEMATICS[0].id);
   const [selectedComponentId, setSelectedComponentId] = useState<string>(
     CIRCUIT_SCHEMATICS[0].components[0].id
@@ -54,12 +44,12 @@ export const EngineeringDrawer: React.FC = () => {
   const [pulseView, setPulseView] = useState<'sampled' | 'pam' | 'pwm' | 'ppm'>('sampled');
 
   const msgSpectrum = useMemo(
-    () => computeSpectrum(waveforms.message, waveforms.sampleRateHz),
-    [waveforms.message, waveforms.sampleRateHz]
+    () => computeSpectrum(session.preview.conditioned, session.processingSampleRate),
+    [session.preview.conditioned, session.processingSampleRate]
   );
   const modSpectrum = useMemo(
-    () => computeSpectrum(waveforms.modulated, waveforms.sampleRateHz),
-    [waveforms.modulated, waveforms.sampleRateHz]
+    () => computeSpectrum(session.preview.modulated, session.processingSampleRate),
+    [session.preview.modulated, session.processingSampleRate]
   );
 
   const samplingSim = useMemo(
@@ -155,13 +145,11 @@ export const EngineeringDrawer: React.FC = () => {
               {tx.isDigital ? tx.digitalModulation : tx.modulation} @ {tx.carrierFreqMHz.toFixed(2)} MHz
             </span>
             <span>·</span>
-            <span>Dist {link.distanceKm.toFixed(2)} km</span>
-            <span>·</span>
             <span>Pr {link.rxPowerDBm.toFixed(1)} dBm</span>
             <span>·</span>
-            <span>SNR {link.snrPostDB.toFixed(1)} dB</span>
+            <span>Out-SNR {session.comparison.outputSnrDB.toFixed(1)} dB</span>
             <span>·</span>
-            <span>BW {link.occupiedBandwidthKHz} kHz</span>
+            <span>Corr {session.comparison.correlation.toFixed(2)}</span>
           </div>
         </div>
 
@@ -174,7 +162,7 @@ export const EngineeringDrawer: React.FC = () => {
                   ['spectrum', 'Spectrum'],
                   ['sampling', 'Sampling & PCM'],
                   ['digital', 'Digital'],
-                  ['circuits', 'Circuits'],
+                  ['circuits', 'Circuits (12)'],
                   ['equations', 'Link Budget'],
                 ] as const
               ).map(([id, label]) => (
@@ -192,6 +180,16 @@ export const EngineeringDrawer: React.FC = () => {
               ))}
             </div>
           )}
+
+          <button
+            onClick={() =>
+              setInstrumentZoomType(drawerTab === 'spectrum' ? 'spectrum' : 'oscilloscope')
+            }
+            title="Enlarge Instrument with Cursor Measurements"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
 
           <button
             onClick={() => setZenMode(true)}
@@ -240,46 +238,48 @@ export const EngineeringDrawer: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-4">
                   <span className="font-semibold text-slate-800 dark:text-slate-100">
-                    Time-Domain Signal Chain ({tx.modulation})
+                    End-to-End SignalSession Waveforms ({tx.modulation})
                   </span>
                   <span className="font-mono text-slate-500">
                     {waveforms.overmodulated
                       ? 'Overmodulated (μ > 1) — Envelope inversion visible'
-                      : `Mod Index: ${waveforms.modulationIndexEffective} · Visual Carrier: ${(waveforms.visualCarrierHz / 1000).toFixed(1)} kHz (scaled for display)`}
+                      : `RMS Error: ${session.comparison.rmsError} · NMSE: ${session.comparison.nmse} · Delay: ${session.comparison.delayMs} ms`}
                   </span>
                 </div>
                 <span className="text-[11px] text-slate-500">
-                  RX: {rx.name} ({rx.amDetector} detector)
+                  RX: {rx.name} ({rx.amDetector}, BW {rx.bandwidthKHz} kHz)
                 </span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
                   <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Message m(t) vs Recovered Demodulated m̂(t)
+                    Conditioned m[n], Recovered m̂[n] & Error e[n]
                   </div>
                   <WaveformCanvas
-                    xAxis={waveforms.timeAxisMs}
+                    xAxis={session.preview.timeAxisMs}
                     xUnit="ms"
                     dark={dark}
                     height={175}
                     traces={[
-                      { label: 'Message', data: waveforms.message, color: '#0284c7' },
-                      { label: 'Demodulated', data: waveforms.demodulated, color: '#10b981', dashed: true },
+                      { label: 'Message', data: session.preview.conditioned, color: '#22c55e' },
+                      { label: 'Recovered', data: session.preview.reconstructed, color: '#14b8a6' },
+                      { label: 'Error', data: session.preview.error, color: '#f97316', dashed: true },
                     ]}
                   />
                 </div>
                 <div>
                   <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Transmitted Modulated s(t) & Envelope
+                    Carrier c(t), Modulated s(t) & Envelope
                   </div>
                   <WaveformCanvas
-                    xAxis={waveforms.timeAxisMs}
+                    xAxis={session.preview.timeAxisMs}
                     xUnit="ms"
                     dark={dark}
                     height={175}
                     traces={[
-                      { label: 'Modulated', data: waveforms.modulated, color: '#f59e0b' },
+                      { label: 'Carrier', data: session.preview.carrier, color: '#8b5cf6', dashed: true },
+                      { label: 'Modulated', data: session.preview.modulated, color: '#0284c7' },
                       ...(tx.modulation === 'AM'
                         ? [{ label: 'Envelope', data: waveforms.envelopeUpper, color: '#ef4444', dashed: true }]
                         : []),
@@ -288,15 +288,16 @@ export const EngineeringDrawer: React.FC = () => {
                 </div>
                 <div>
                   <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Received Signal r(t) = s(t) + n(t) ({link.snrPreDB.toFixed(1)} dB Pre-SNR)
+                    Channel r(t) vs Filtered r_f(t) ({link.snrPreDB.toFixed(1)} dB Pre-SNR)
                   </div>
                   <WaveformCanvas
-                    xAxis={waveforms.timeAxisMs}
+                    xAxis={session.preview.timeAxisMs}
                     xUnit="ms"
                     dark={dark}
                     height={175}
                     traces={[
-                      { label: 'Received', data: waveforms.received, color: '#8b5cf6' },
+                      { label: 'Received', data: session.preview.received, color: '#f97316', dashed: true },
+                      { label: 'Filtered', data: session.preview.filtered, color: '#06b6d4' },
                     ]}
                   />
                 </div>
@@ -308,17 +309,17 @@ export const EngineeringDrawer: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <SpectrumCanvas
                 spectrum={msgSpectrum}
-                maxDisplayFreqHz={Math.max(4000, tx.messageFreqHz * 7)}
-                title="Baseband Message Spectrum |M(f)|"
-                accentColor="#0284c7"
+                maxDisplayFreqHz={Math.max(4500, tx.messageFreqHz * 6)}
+                title="Conditioned Baseband Spectrum |M(f)|"
+                accentColor="#10b981"
                 height={195}
                 dark={dark}
               />
               <SpectrumCanvas
                 spectrum={modSpectrum}
-                maxDisplayFreqHz={waveforms.visualCarrierHz * 2}
-                title={`Passband Spectrum |S(f)| (Centered at visual carrier ${(waveforms.visualCarrierHz / 1000).toFixed(1)} kHz)`}
-                accentColor="#f59e0b"
+                maxDisplayFreqHz={session.visualCarrierHz * 2.2}
+                title={`Passband Spectrum |S(f)| (Centered at visual carrier ${(session.visualCarrierHz / 1000).toFixed(1)} kHz)`}
+                accentColor="#0284c7"
                 height={195}
                 dark={dark}
               />
@@ -507,21 +508,21 @@ export const EngineeringDrawer: React.FC = () => {
 
           {drawerTab === 'circuits' && (
             <div className="space-y-3">
-              {/* System Block Diagram */}
+              {/* Clickable 10-Stage Signal Chain Navigator */}
               <div className="flex items-center gap-1 overflow-x-auto pb-1">
-                {SIGNAL_CHAIN_STAGES.map((stage, i) => (
-                  <React.Fragment key={stage}>
+                {FOLLOW_SIGNAL_STAGES.map((st, i) => (
+                  <React.Fragment key={st.index}>
                     <button
-                      onClick={() => setSelectedStage(stage)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap border cursor-pointer ${
-                        selectedStage === stage
+                      onClick={() => setFollowStage(st.index)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-semibold whitespace-nowrap border cursor-pointer ${
+                        followStageIndex === st.index
                           ? 'bg-sky-600 text-white border-sky-600'
                           : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                       }`}
                     >
-                      {stage}
+                      {st.index + 1}. {st.shortLabel}
                     </button>
-                    {i < SIGNAL_CHAIN_STAGES.length - 1 && (
+                    {i < FOLLOW_SIGNAL_STAGES.length - 1 && (
                       <span className="text-slate-400 text-xs">→</span>
                     )}
                   </React.Fragment>
@@ -529,8 +530,8 @@ export const EngineeringDrawer: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="space-y-1.5">
-                  <div className="text-xs font-semibold">Circuit Stage Schematics</div>
+                <div className="space-y-1 max-h-48 overflow-y-auto thin-scroll pr-1">
+                  <div className="text-xs font-semibold mb-1">12 Communication Circuits</div>
                   {CIRCUIT_SCHEMATICS.map((c) => (
                     <button
                       key={c.id}
@@ -538,23 +539,27 @@ export const EngineeringDrawer: React.FC = () => {
                         setSelectedCircuitId(c.id);
                         setSelectedComponentId(c.components[0].id);
                       }}
-                      className={`w-full text-left px-3 py-2 rounded-lg border text-xs cursor-pointer ${
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${
                         c.id === activeCircuit.id
                           ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-300 dark:border-sky-800 text-sky-900 dark:text-sky-100 font-semibold'
                           : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                       }`}
                     >
-                      {c.title}
+                      <div>{c.title}</div>
+                      <div className="text-[10px] text-slate-500">{c.chainStage}</div>
                     </button>
                   ))}
                 </div>
 
-                <div className="md:col-span-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between">
+                <div className="md:col-span-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-xs font-bold">{activeCircuit.title}</h4>
                     <span className="text-[10px] text-slate-500">
                       {activeCircuit.analyticalNote}
                     </span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    <strong>In:</strong> {activeCircuit.inputSignal} → <strong>Out:</strong> {activeCircuit.outputSignal}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {activeCircuit.components.map((comp, idx) => (
@@ -562,7 +567,7 @@ export const EngineeringDrawer: React.FC = () => {
                         <button
                           onClick={() => setSelectedComponentId(comp.id)}
                           style={{ borderColor: comp.id === activeComp.id ? comp.color : undefined }}
-                          className={`px-3 py-2 rounded-lg border-2 text-xs font-semibold cursor-pointer ${
+                          className={`px-3 py-1.5 rounded-lg border-2 text-xs font-semibold cursor-pointer ${
                             comp.id === activeComp.id
                               ? 'bg-white dark:bg-slate-900 shadow-xs'
                               : 'bg-white/60 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800'
@@ -603,23 +608,15 @@ export const EngineeringDrawer: React.FC = () => {
                 <div>Pt = {link.txPowerDBm} dBm, Gt = {tx.antennaGainDBi} dBi, Gr = {rx.antennaGainDBi} dBi</div>
                 <div>Losses: Obstacles {link.obstacleLossDB} dB · Pointing {link.pointingLossDB} dB · Tuning {link.tuningLossDB} dB</div>
                 <div className="font-semibold text-sky-700 dark:text-sky-300 pt-1">
-                  Pr = {link.txPowerDBm} + {tx.antennaGainDBi} + {rx.antennaGainDBi} − {link.fsplDB} − {(link.obstacleLossDB + link.pointingLossDB + link.tuningLossDB).toFixed(2)} = {link.rxPowerDBm} dBm
+                  Pr = {link.rxPowerDBm} dBm · Output SNR = {session.comparison.outputSnrDB} dB · NMSE = {session.comparison.nmse}
                 </div>
-                <div>Noise Floor N = {link.noiseFloorDBm} dBm → Post-SNR = {link.snrPostDB} dB</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
-                  Modulation Equations & Modeling Assumptions
+                  Mathematical Assumptions & Limitations
                 </div>
-                <p className="font-mono text-[11px]">
-                  {tx.modulation === 'AM'
-                    ? 's(t) = Ac [1 + μ m(t)] cos(2π fc t)'
-                    : tx.modulation === 'FM'
-                      ? 's(t) = Ac cos(2π fc t + 2π kf ∫m(τ)dτ),  BT = 2(Δf + fm)'
-                      : 's(t) = Ac cos(2π fc t + kp m(t))'}
-                </p>
                 <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  World-to-physical scale: 1 Signal Valley unit = 50 m (0.05 km). Free-space path loss uses exact Friis far-field formula; terrain/building blockage uses a simplified educational knife-edge diffraction model derived from shared Signal Valley elevation geometry.
+                  1 world unit = 50 m (0.05 km). Friis FSPL assumes far-field free space (MF AM ground-wave is not modeled). Terrain blockage uses a simplified heuristic knife-edge diffraction loss. Audio DSP runs in complex baseband at 24 kHz with proportional MHz detuning and alias-free FM deviation mapping.
                 </p>
               </div>
             </div>

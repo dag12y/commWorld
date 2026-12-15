@@ -99,10 +99,12 @@ function mapSymbol(
     return { i: b === 1 ? 1 : -1, q: 0, bits, index: b };
   }
   if (scheme === 'ASK') {
+    // On-Off Keying normalized to unit average energy: E[s^2] = 0.5*(0 + (sqrt(2))^2) = 1
     const b = chunk[0] ?? 0;
-    return { i: b === 1 ? 1 : 0, q: 0, bits, index: b };
+    return { i: b === 1 ? Math.SQRT2 : 0, q: 0, bits, index: b };
   }
   if (scheme === 'FSK') {
+    // Orthogonal BFSK normalized to unit energy: s0 = (0, 1), s1 = (1, 0)
     const b = chunk[0] ?? 0;
     return { i: b === 1 ? 1 : 0, q: b === 0 ? 1 : 0, bits, index: b };
   }
@@ -118,6 +120,7 @@ function mapSymbol(
     };
   }
   // 16-QAM Gray-coded levels: 00 -> -3, 01 -> -1, 11 -> +1, 10 -> +3, normalized by sqrt(10)
+  // Theoretical BER uses standard nearest-neighbor Gray-coded approximation.
   const grayLevel = (a: number, b: number) => {
     if (a === 0 && b === 0) return -3;
     if (a === 0 && b === 1) return -1;
@@ -137,7 +140,7 @@ function mapSymbol(
 
 function decideBits(scheme: DigitalModulationScheme, rxI: number, rxQ: number): string {
   if (scheme === 'BPSK') return rxI >= 0 ? '1' : '0';
-  if (scheme === 'ASK') return rxI >= 0.5 ? '1' : '0';
+  if (scheme === 'ASK') return rxI >= Math.SQRT1_2 ? '1' : '0';
   if (scheme === 'FSK') return rxI >= rxQ ? '1' : '0';
   if (scheme === 'QPSK') return `${rxI >= 0 ? '0' : '1'}${rxQ >= 0 ? '0' : '1'}`;
 

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Play, X } from 'lucide-react';
+import { CheckCircle2, Compass, Play, X } from 'lucide-react';
 import { GUIDED_EXPERIMENTS } from '../engine/experiments';
 import { simulateSamplingAndPulse } from '../engine/sampling';
 import { simulateDigitalChain } from '../engine/digital';
@@ -22,6 +22,7 @@ export const SectionModalHost: React.FC = () => {
     applyExperimentPreset,
     completedExperiments,
     markExperimentCompleted,
+    startFollowSignal,
     theme,
     setTheme,
     graphicsQuality,
@@ -34,12 +35,12 @@ export const SectionModalHost: React.FC = () => {
 
   const [selectedAnswer, setSelectedAnswer] = useState<Record<string, number>>({});
 
-  const { tx, rx, link, waveforms } = selectActiveSimulationSnapshot(state);
+  const { tx, rx, link, session, waveforms } = selectActiveSimulationSnapshot(state);
   const dark = theme === 'dark';
 
   const modSpec = useMemo(
-    () => computeSpectrum(waveforms.modulated, waveforms.sampleRateHz),
-    [waveforms.modulated, waveforms.sampleRateHz]
+    () => computeSpectrum(session.preview.modulated, session.processingSampleRate),
+    [session.preview.modulated, session.processingSampleRate]
   );
   const samplingSim = useMemo(
     () =>
@@ -81,11 +82,11 @@ export const SectionModalHost: React.FC = () => {
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {activeSection === 'experiments' &&
-                `${completedExperiments.length} of ${GUIDED_EXPERIMENTS.length} experiments completed · Connected to live Signal Valley state`}
+                `${completedExperiments.length} of ${GUIDED_EXPERIMENTS.length} experiments completed · Connected to live SignalSession`}
               {activeSection === 'lab' &&
                 `Live Virtual Bench · Connected to ${tx.name} → ${rx.name}`}
               {activeSection === 'guide' &&
-                'Progressive reference from fundamentals to modulation, link budgets, and digital constellations'}
+                'Progressive reference from voice capture to modulation, selectivity, and digital constellations'}
               {activeSection === 'settings' &&
                 'Appearance, rendering quality, and propagation visualization controls'}
             </p>
@@ -128,17 +129,31 @@ export const SectionModalHost: React.FC = () => {
 
               {/* Active Experiment Detail */}
               <div className="md:col-span-2 space-y-4 text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-base font-display font-bold">
                     {activeExp.number}. {activeExp.title}
                   </h3>
-                  <button
-                    onClick={() => applyExperimentPreset(activeExp.id)}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Load in 3D World</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {(activeExp.number === 1 || activeExp.number === 10) && (
+                      <button
+                        onClick={() => {
+                          applyExperimentPreset(activeExp.id);
+                          startFollowSignal();
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Compass className="w-3.5 h-3.5" />
+                        <span>Follow My Signal</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => applyExperimentPreset(activeExp.id)}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Load in 3D World</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -164,7 +179,7 @@ export const SectionModalHost: React.FC = () => {
 
                 <div>
                   <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                    Procedure & Live Readout
+                    Procedure & Live Measurements
                   </h4>
                   <ol className="list-decimal pl-5 text-xs space-y-1 text-slate-700 dark:text-slate-300">
                     {activeExp.steps.map((s) => (
@@ -172,10 +187,11 @@ export const SectionModalHost: React.FC = () => {
                     ))}
                   </ol>
                   <div className="mt-2 p-2.5 rounded-lg bg-sky-50/60 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900 font-mono text-[11px] flex flex-wrap gap-4">
-                    <span>Current Mode: {tx.isDigital ? tx.digitalModulation : tx.modulation}</span>
+                    <span>Mode: {tx.isDigital ? tx.digitalModulation : tx.modulation}</span>
                     <span>Pr: {link.rxPowerDBm} dBm</span>
-                    <span>Post-SNR: {link.snrPostDB} dB</span>
-                    <span>FSPL: {link.fsplDB} dB</span>
+                    <span>Out-SNR: {session.comparison.outputSnrDB} dB</span>
+                    <span>RMS Err: {session.comparison.rmsError}</span>
+                    <span>Corr: {session.comparison.correlation}</span>
                   </div>
                 </div>
 
@@ -221,19 +237,20 @@ export const SectionModalHost: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="flex justify-between text-xs font-semibold">
-                    <span>Oscilloscope — Modulated vs Demodulated</span>
+                    <span>Oscilloscope — Conditioned vs Recovered</span>
                     <span className="font-mono text-slate-500">
-                      {tx.modulation} · {tx.messageFreqHz} Hz
+                      {tx.modulation} · {session.comparison.outputSnrDB} dB Out-SNR
                     </span>
                   </div>
                   <WaveformCanvas
-                    xAxis={waveforms.timeAxisMs}
+                    xAxis={session.preview.timeAxisMs}
                     xUnit="ms"
                     dark={dark}
                     height={190}
                     traces={[
-                      { label: 'Modulated', data: waveforms.modulated, color: '#f59e0b' },
-                      { label: 'Demodulated', data: waveforms.demodulated, color: '#10b981' },
+                      { label: 'Conditioned', data: session.preview.conditioned, color: '#22c55e' },
+                      { label: 'Recovered', data: session.preview.reconstructed, color: '#14b8a6' },
+                      { label: 'Error', data: session.preview.error, color: '#f97316', dashed: true },
                     ]}
                   />
                 </div>
@@ -335,27 +352,27 @@ export const SectionModalHost: React.FC = () => {
           {activeSection === 'guide' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs leading-relaxed">
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <h3 className="text-sm font-display font-bold">1. The Radio Signal Chain</h3>
+                <h3 className="text-sm font-display font-bold">1. Voice Capture & Conditioning</h3>
                 <p className="text-slate-600 dark:text-slate-300">
-                  Every radio broadcast begins with a baseband message (voice, music, or test tone) that cannot efficiently radiate from practical antennas because its wavelength is kilometers long. Modulation shifts that message onto a high-frequency RF carrier, amplifies it, radiates it into the channel, and recovers it inside a tuned receiver.
+                  Microphone speech is digitized at 24 kHz, high-pass filtered to remove DC rumble, low-pass filtered to band-limit voice frequencies, and scaled cleanly so the modulator operates linearly without unexpected clipping.
                 </p>
               </div>
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <h3 className="text-sm font-display font-bold">2. AM vs FM Trade-offs</h3>
+                <h3 className="text-sm font-display font-bold">2. Modulation & Demodulation</h3>
                 <p className="text-slate-600 dark:text-slate-300">
-                  Conventional AM keeps occupied bandwidth compact (2·fm) and supports inexpensive envelope detectors when μ ≤ 1, but amplitude noise directly corrupts the audio. FM keeps carrier amplitude constant and encodes information in instantaneous frequency, trading wider Carson bandwidth for strong noise immunity.
+                  Conventional AM encodes speech in envelope amplitude (distorting on envelope detectors when μ &gt; 1), DSB-SC/SSB suppress the carrier via coherent multiplication/Hilbert transform, and FM/PM encode speech in instantaneous frequency/phase for superior noise immunity.
                 </p>
               </div>
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <h3 className="text-sm font-display font-bold">3. Free-Space Path Loss & Obstacles</h3>
+                <h3 className="text-sm font-display font-bold">3. Receiver Selectivity & Link Budgets</h3>
                 <p className="text-slate-600 dark:text-slate-300">
-                  In Signal Valley, 1 world unit equals 50 meters (0.05 km). As receivers move away from the broadcast tower, received power falls by 6.02 dB per distance doubling via the Friis equation. Hills like East Mountain Peak block direct line-of-sight and add diffraction loss.
+                  1 world unit = 50 m (0.05 km). Friis Free-Space Path Loss adds 6.02 dB per distance doubling, while receiver tuning and IF selectivity filter bandwidth balance noise/interference rejection against message fidelity.
                 </p>
               </div>
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <h3 className="text-sm font-display font-bold">4. Sampling, PCM & Digital Constellations</h3>
+                <h3 className="text-sm font-display font-bold">4. Modeling Assumptions & Limits</h3>
                 <p className="text-slate-600 dark:text-slate-300">
-                  Modern cellular and satellite links digitize signals above the Nyquist rate (fs ≥ 2·fmax), quantize them into bits (SQNR ≈ 6.02b + 1.76 dB), and map bit groups onto I/Q constellations (BPSK, QPSK, 16-QAM) balancing throughput against bit error rate.
+                  RF propagation uses far-field Friis equations (MF ground-wave is not modeled) and a simplified heuristic terrain knife-edge loss. Complex baseband DSP runs at 24 kHz to enable live browser-side voice recovery and A/B audio comparison.
                 </p>
               </div>
             </div>
